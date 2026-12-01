@@ -159,7 +159,7 @@ On a Mac, faiss and torch together segfault (exit 139, no error message) unless 
 
 ```bash
 python -m silent_rag.run --list                                # registered failures and detectors
-python -m silent_rag.run --config configs/smoke.yaml           # end-to-end check, ~2-5 minutes on a laptop CPU
+python -m silent_rag.run --config configs/smoke.yaml           # end-to-end check, a few minutes on a laptop CPU, plus first-time downloads
 python -m silent_rag.run --config configs/dev.yaml             # development run, NFCorpus only
 python -m silent_rag.run --config configs/final.yaml --final   # held-out run, SciFact + FiQA
 python -m silent_rag.eval.report results/dev.parquet           # the tables, as Markdown
