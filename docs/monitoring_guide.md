@@ -105,8 +105,9 @@ For nonmonotonic failures, detection rates should be reported at individual seve
 - **It fires on harmless model changes too.** A full swap to another model, or re-embedding at a longer `max_seq_length`, changes every vector without hurting retrieval. re_embed alarms on 100% of those windows (*dev*, #79). It detects *change*, not *damage*.
 - **It is blind to failures where every vector is right for its text.** On F3 (part of a chunked index falling back to one vector per document) it scores AUROC 0.50: every row is the correct embedding of its own text, so there's nothing to find. That's true even though F3 costs up to 0.32 nDCG@10 (*dev, MLDR*, #82). Distractor documents (F2) are the same: AUROC 0.50.
 - **It's the most expensive cheap check:** about 3 s per check for a 200-document sample, about 3,000× a KS test (*dev*, #27).
+- **Held out, the same picture** (SciFact / FiQA, #29). Against clean and control windows its F1 AUROC is 0.87 / 0.89 (bge-small) and 0.83 / 0.84 (all-MiniLM), and it catches every harmful F1 window from 10% of the index. It has no false alarms on clean windows, but alarms on 99–100% of full-swap and mixed-truncation windows. It misses F5, an index built partly without normalization (AUROC 0.29): those vectors point the right way and are only too long.
 
-**When to use it:** as the check to run after an embedding-model change, to confirm every document was re-embedded. Don't use it as a quality alarm. A monitor built on it alone pages someone after every planned model upgrade, and misses failures that aren't about embeddings.
+**When to use it:** as the check to run after an embedding-model change or a re-indexing job, to confirm every document was re-embedded. Don't use it as a quality alarm. A monitor built on it alone pages someone after every planned model upgrade, and misses failures that aren't about embeddings.
 
 ## Combining checks and two-stage monitoring
 
@@ -116,6 +117,7 @@ For nonmonotonic failures, detection rates should be reported at individual seve
 
 - It beats the best single cheap detector by about 0.04 AUROC on F1 (0.90 against 0.86 for `qpp_max`, *dev*), and costs 6 ms a check.
 - It still fires on harmless changes: 13–26% false alarms on clean and control windows, depending on the threshold. Like every score detector, it misses F2.
+- **Held out, without refitting** (#29): F1 AUROC 0.85–0.86 on SciFact and 0.93 on FiQA. It inherits `qpp_max`'s direction, so it is backwards on F5 (AUROC 0.15–0.16) and catches none of its harmful windows. Its clean false alarms, with thresholds set on other seeds, are 25% on SciFact (worst seed 75%) and 10% on FiQA (worst seed 30%).
 
 **Two-stage monitoring** (#74). Run the cheap check on every window. Only when it fires, ask an LLM judge whether the retrieved documents are actually relevant. A drift alarm says something changed; the judge says whether retrieval got worse.
 
@@ -133,22 +135,26 @@ For nonmonotonic failures, detection rates should be reported at individual seve
 - **The judge needs a big enough sample.** With 10 queries × top 5 documents per window it was too noisy (AUROC 0.74 on F1). With 100 × 5 it separates F1 from clean at 0.90–0.99 (*dev*).
 - **Cost.** The judge runs on about a third of windows, so the pair costs about a third of judging every window. On our machine with a free local model (qwen3:30b-a3b) that's about 107 s per window if nothing is cached (*dev*, #27). In practice the same question-document pairs repeat, so a cache cuts that a lot.
 - **What it doesn't fix.** Small damage (F1 at 10% of the index) and distractor documents (F2) stay mostly undetected. The judge averages over too many pairs to see a few displaced documents.
+- **Not in the held-out run.** Each flagged window needs 500 judge calls with nothing cached, so two-stage monitoring is reported on NFCorpus only. Since stage 1 is `combined_scores`, it would inherit its blind spot on F5. Pair it with a KS or PSI test on the scores, which caught every harmful F5 window at every severity on both held-out sets.
 
 ## What each check costs
 
 *Owner: Srikar.*
 
-Median time per check on one window of 100 queries. Apple M5 Pro, CPU, one process, nothing else running (*dev*, #27). Everything here costs $0; the judge runs on a local model.
+Median time per check on one window of 100 queries. Apple M5 Pro, CPU, one process per seed (*dev*, #27; held out, #29). Everything here costs $0; the judge runs on a local model.
 
-| Check | Median per window |
-|---|---|
-| QPP (`qpp_max`, `qpp_nqc`, `qpp_gap`), PSI | 0.25–0.30 ms |
-| KS | 0.7–1.1 ms |
-| `combined_scores` | 6 ms |
-| Domain classifier, queries / retrieved documents | 21 ms / 105 ms |
-| `re_embed` (200 documents) | 3 s |
-| LLM judge, 100 queries × top 5 | ~315 s uncached (0.63 s per pair) |
-| Two-stage, `combined_scores` → judge | ~107 s uncached |
+| Check | NFCorpus (*dev*) | SciFact / FiQA (held out) |
+|---|---|---|
+| QPP (`qpp_max`, `qpp_nqc`, `qpp_gap`), PSI | 0.25–0.30 ms | 0.20–0.26 ms |
+| KS | 0.7–1.1 ms | 0.55–1.1 ms |
+| `combined_scores` | 6 ms | 4.5 / 4.8 ms |
+| `canary` (100 queries) | 8 ms | 12 / 145 ms |
+| Domain classifier, queries / retrieved documents | 21 ms / 105 ms | 18 ms / 82–132 ms |
+| `re_embed` (200 documents) | 3 s | 3.2 / 2.2 s |
+| LLM judge, 100 queries × top 5 | ~315 s uncached (0.63 s per pair) | not run |
+| Two-stage, `combined_scores` → judge | ~107 s uncached | not run |
+
+`canary` grows with the corpus, because every canary query searches the whole index: 145 ms on FiQA's 57,638 documents.
 
 Times vary with machine load: a timing run that shared the machine had p90s up to 2× the median, against within 10% here. Time on an otherwise idle machine.
 
@@ -165,7 +171,15 @@ python -m silent_rag.eval.report results/dev.parquet        # tables as Markdown
 
 - Adding a failure or a detector: see the README.
 - To reproduce our numbers exactly, install `requirements-lock.txt` first. Newer library versions gave identical nDCG drops and p-values in our check (#34, #83).
-- The held-out run only starts from a clean, tagged commit (`--final`, #81), and records the commit, machine and package versions next to its results.
+- The held-out run only starts from a clean, tagged commit (`--final`, #81), and records the commit, machine and package versions next to its results. Ours ran from `final-v1`, one process per seed, then merged:
+
+```bash
+git checkout final-v1
+python -m silent_rag.run --config configs/final.yaml --final --only-seeds 0 --out results/parts/final-s0.parquet   # and seeds 1, 2
+python -m silent_rag.run --merge results/parts/final-s*.parquet --out results/final.parquet
+```
+
+  On a laptop each seed took under 2 hours of CPU time, with the three running in parallel. Keep the machine on power with the lid open: `caffeinate -i` doesn't stop sleep on battery or when the lid closes. `final.parquet` holds both datasets, so run the report on each dataset separately.
 
 ## What we didn't test
 
