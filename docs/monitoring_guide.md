@@ -2,7 +2,7 @@
 
 A practical guide for teams running RAG: what to watch, which check catches which failure, where to set the alarm, and what each check costs. Short on purpose.
 
-> **Draft (#32).** Each section has an owner, following the split in #32. Numbers marked *dev* are from NFCorpus (or MLDR for F3) and get replaced by held-out numbers from the final run (#29) before this is done. Sections still to write are marked **TODO**.
+> **Draft (#32).** Each section has an owner, following the split in #32. Numbers marked *dev* are from NFCorpus (or MLDR for F3); the rest are held-out results on SciFact and FiQA from the final run (#29).
 
 ## In one paragraph
 
