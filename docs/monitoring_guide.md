@@ -8,11 +8,27 @@ A practical guide for teams running RAG: what to watch, which check catches whic
 
 *Draft (Srikar), edit freely.*
 
-Watch the top retrieval score (`qpp_max`) all the time. It is free, and on the held-out sets it caught a half-finished embedding upgrade with an AUROC of 0.92–0.96. It only alarms when scores fall, so pair it with a KS or PSI test on the same scores: that test caught every harmful window of an index built partly without normalization, which `qpp_max` ranked backwards. Run the re-embedding check after every re-indexing job, not continuously, because it catches a stalled upgrade from 10% of the index but fires on every model change, good or bad. Treat any drift alarm as "something changed" and confirm it with a relevance check before acting. Calibrate thresholds on several normal periods, and validate content before it enters the index: no cheap check saw off-topic documents.
+Watch the top retrieval score (`qpp_max`) all the time. It is free, and on the held-out sets it caught a half-finished embedding upgrade with an AUROC of 0.92–0.96. It only alarms when scores fall, so pair it with a KS or PSI test on the same scores: that test caught every harmful window of an index built partly without normalization, which `qpp_max` ranked backwards. Run the re-embedding check after every re-indexing job, not continuously, because it catches a stalled upgrade from 10% of the index but fires on every model change, good or bad. Treat any drift alarm as "something changed" and confirm it with a relevance check before acting. Calibrate thresholds on several normal periods, and validate content before it enters the index: no score-based check saw off-topic documents.
 
 ## The failures, and the changes that aren't failures
 
-**TODO (Shane).** F1 to F5 in a sentence each: how they happen in practice and how much damage they do. Then the negative controls: big changes that don't hurt retrieval, and why a monitor that fires on them is a problem.
+*Draft (Srikar) for Shane's section, edit or replace freely.*
+
+Each failure is an operational accident, not an attack, and we set its severity as the share of the index (or traffic) it affects. Damage is the drop in nDCG@10 from the clean system on the same queries: NFCorpus (*dev*), then SciFact / FiQA (held out, #29).
+
+- **F1, partial embedding-model upgrade.** A job re-embeds the documents with a newer model and stops partway, so part of the index no longer matches the model that encodes questions. With half the index on bge-small the drop is 0.080 (*dev*), then 0.225 / 0.137. On NFCorpus that means 1 in 5 queries that had a relevant document in their top 3 lose it. A similar replacement model (all-MiniLM) hurts less: 0.043, then 0.180 / 0.079.
+- **F2, off-topic documents added.** Unrelated passages (ArguAna) get loaded into the collection. They rarely reach the top 10. Adding 90% of the corpus cost 0.016 on NFCorpus (*dev*), and the 5–15% we could add on the held-out sets did no measurable harm.
+- **F3, chunking change.** Long documents get re-indexed as chunks, each document scored by its best chunk. On MLDR's long articles it cost 0.04, 0.12, 0.20 and 0.32 at 10, 30, 50 and 90% (*dev*). On NFCorpus's short abstracts, re-chunking moved nDCG@10 by at most 0.01.
+- **F4, questions outside the corpus.** Not tested, because there is no ground truth for them (see "What we didn't test").
+- **F5, configuration mismatch.** New documents arrive through a second pipeline that skips the model's normalization step. Their vectors are longer, so they outrank everything. It did the most damage at the smallest dose: with 10% of documents affected, 0.200 (*dev*), then 0.450 / 0.317. The damage shrinks as more documents are affected, because unnormalized vectors start competing with each other. The question-side variant, CLS pooling instead of mean pooling, cost only 0.025 (*dev*).
+
+**Changes that aren't failures.** These look big to a monitor but don't make retrieval worse:
+- re-embedding some documents with 512 tokens instead of 256 (within ±0.004);
+- switching documents and questions to a new model together, which improved retrieval (+0.025 / +0.052 *dev*, +0.113 / +0.156 SciFact, +0.010 / +0.020 FiQA);
+- a shift in what users ask about, with no change to the index;
+- questions encoded without normalization, which scales each question's scores without changing the ranking.
+
+A monitor that fires on these pages someone after a planned upgrade that made search better. Teams learn to ignore it, and then it misses the real failure. Every alarm on them counts as a false alarm in this guide.
 
 ## Which check catches which failure
 
@@ -39,7 +55,24 @@ What the table says:
 
 ## Score detectors, QPP, canaries, LLM judge, and the PSI rule
 
-**TODO (Alekhya).** Including what PSI > 0.25 means in practice (#31).
+*Draft (Srikar) for Alekhya's section, edit or replace freely.*
+
+**Score detectors.** KS and PSI compare a window's per-query score features against a reference window: the top score, the gap between the top two, and the mean and spread of the top 10.
+- On F1, the top-score and top-10-mean features reach AUROC 0.67–0.73 (*dev*) and 0.61–0.65 held out.
+- On F5 they're near perfect held out (0.97–1.00), because unnormalized vectors change the score distribution's shape.
+- The gap and spread features stay near or below chance on F1.
+
+**QPP.** `qpp_max` (the drop in the mean top-1 score) is the best cheap detector of F1 (0.85 *dev*, 0.92–0.96 held out) and of F3 (0.90 *dev*). It only alarms when scores fall, so it is backwards on F5 (0.10–0.14 held out), which raises scores. `qpp_nqc` and `qpp_gap` are weaker on F1: 0.52–0.76 held out.
+
+**Canaries** (#98). A fixed set of 100 questions from the training split is re-run on every check, and the score is how far their top-10 results moved.
+- They catch every harmful F1 window from 10% of the index, and every harmful F5 window at every severity (AUROC 0.88–0.93), with no false alarms on clean traffic.
+- They react to every change to the index, so they alarm on 100% of full model switches and mixed-truncation windows.
+- They can't see changes in what users ask, by construction.
+- Cost grows with the corpus: 8 ms on NFCorpus, 145 ms on FiQA.
+
+**LLM judge** (#26). A local model judges whether each of the top 5 documents answers the question, for 100 questions per window. It separates F1 from clean windows at AUROC 0.90–1.00 (*dev*). At 0.63 s per pair, uncached, a window takes about 5 minutes, which is why we use it only as a second stage (see "Combining checks").
+
+**The PSI > 0.25 rule.** For two samples of 100 drawn from the same distribution, PSI exceeds 0.25 in 22% of pairs. With windows this small the common rule of thumb would alarm on about one window in five with nothing wrong, so every threshold here is set from clean windows instead. What nDCG@10 drop PSI > 0.25 corresponds to is measured in #99.
 
 ## Embedding detectors, ground truth, baseline
 
