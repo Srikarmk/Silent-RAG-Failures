@@ -6,7 +6,9 @@ A practical guide for teams running RAG: what to watch, which check catches whic
 
 ## In one paragraph
 
-**TODO (team, after #29).** The recommendation, in three or four sentences.
+*Draft (Srikar), edit freely.*
+
+Watch the top retrieval score (`qpp_max`) all the time. It is free, and on the held-out sets it caught a half-finished embedding upgrade with an AUROC of 0.92–0.96. It only alarms when scores fall, so pair it with a KS or PSI test on the same scores: that test caught every harmful window of an index built partly without normalization, which `qpp_max` ranked backwards. Run the re-embedding check after every re-indexing job, not continuously, because it catches a stalled upgrade from 10% of the index but fires on every model change, good or bad. Treat any drift alarm as "something changed" and confirm it with a relevance check before acting. Calibrate thresholds on several normal periods, and validate content before it enters the index: no cheap check saw off-topic documents.
 
 ## The failures, and the changes that aren't failures
 
@@ -14,7 +16,26 @@ A practical guide for teams running RAG: what to watch, which check catches whic
 
 ## Which check catches which failure
 
-**TODO (team).** One table, detector × failure, from the #30 heatmap and #29.
+*Draft (Srikar), edit freely.*
+
+AUROC of harmful windows against clean and harmless-control windows, at `min_drop` 0.02. F1 and F5 are the held-out range over SciFact and FiQA (#29). F2 and F3 are dev only: F2 did no measurable harm on the held-out sets, and F3 runs on MLDR. The last column is the share of full-model-switch windows that alarm (switch to bge-small / to all-MiniLM, held out). Both switches improve retrieval, so every one of those alarms is false.
+
+| Check | F1 partial upgrade | F2 off-topic docs (*dev*) | F3 chunking (*dev, MLDR*) | F5 missing normalization | Alarms on a full model switch |
+|---|---|---|---|---|---|
+| `qpp_max` | **0.92–0.96** | 0.44 | **0.90** | 0.10–0.14 (backwards) | 0% / 13–23% |
+| `ks_top1` | 0.61–0.65 | 0.32 | **0.86** | **1.00** | 100% / 9–30% |
+| `psi_mean10` | 0.62–0.65 | 0.35 | 0.73 | **0.97** | 100% / 27–28% |
+| `combined_scores` | **0.85–0.93** | missed | not run | 0.15–0.16 (backwards) | 0% / 23–33% |
+| `canary` | **0.83–0.90** | caught* | not run | **0.88–0.93** | 100% / 100% |
+| `re_embed` | **0.83–0.89** | 0.22 | 0.50 | 0.29 | 100% / 100% |
+| Retrieved-docs classifier | 0.10–0.45 | 0.41 | 0.55 | **0.84–0.89** | 100% / 100% |
+
+\*`canary` caught every harmful F2 window on NFCorpus (#98), but that AUROC was against clean windows only, so it isn't comparable with this table.
+
+What the table says:
+- No single check covers every failure. `qpp_max` and a KS test together catch F1, F3 and F5.
+- The checks that compare vectors or results (`re_embed`, `canary`, the classifiers) alarm on every model change, so they confirm a migration and shouldn't page anyone on their own.
+- Nothing cheap catches F2, and on the held-out sets F2 did no measurable harm at the severities we could test.
 
 ## Score detectors, QPP, canaries, LLM judge, and the PSI rule
 
@@ -183,4 +204,14 @@ python -m silent_rag.run --merge results/parts/final-s*.parquet --out results/fi
 
 ## What we didn't test
 
-**TODO (team).** Including the agentic-retriever signal (#35) if it makes it in.
+*Draft (Srikar), edit freely.*
+
+- **Questions outside the corpus (F4, #13).** They have no relevance labels, so there is no ground truth for the damage. Out of scope.
+- **Real outdated documents.** F2 uses unrelated ArguAna passages. We didn't build HoH's real outdated-versus-updated pairs (#11). On FiQA, ArguAna's size caps F2 at 15% of the corpus, and at that level it did no measurable harm.
+- **One embedding model, one window size.** Every result uses multi-qa-MiniLM-L6 and 100-query windows. The held-out run has 3 seeds per dataset, so its per-seed false-alarm ranges are coarse.
+- **The LLM judge and two-stage monitoring on held-out data.** Each flagged window needs 500 uncached judge calls, so these are NFCorpus-only.
+- **Questions encoded with CLS pooling.** This F5 variant did 0.025 damage on NFCorpus, below what a 100-query window detects, so it wasn't in the held-out run.
+- **Maximum mean discrepancy** (#20, #97). Not merged in time for the frozen run.
+- **Repeated questions in traffic.** These break the permutation tests' assumptions, and no threshold here was calibrated for them.
+- **Approximate search and live traffic.** Search is exact FAISS, so any change in quality comes from the injected failure. Windows are sampled from a fixed test set, not from traffic that drifts over time.
+- **An agent's search count as a signal (#35).** On NFCorpus an agentic retriever searched slightly more under F1 (+0.11 searches per question) and slightly less after a helpful swap. That effect is too small to compete with the free score checks, and it wasn't run held out.
