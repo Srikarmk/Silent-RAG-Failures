@@ -110,3 +110,45 @@ def test_a_detector_that_scores_zero_never_alarms():
     assert t.loc["zero", "false alarms: clean"] == 0 and t.loc["zero", "false alarms: H_y"] == 0
     assert t.loc["zero", "worst seed: H_y"] == 0
     assert t.loc["zero", "earliest: F1_x"] is None or np.isnan(t.loc["zero", "earliest: F1_x"])
+
+
+def test_detection_table_gives_one_rate_per_severity_and_the_harmful_count():
+    d = R.relabel(table(), 0.02)
+    t = R.detection_table(d, "F1_x")
+    assert list(t.columns) == ["detector", "0.5"]
+    rates = t.set_index("detector")["0.5"]
+    assert rates["a"] > 0.9 and rates["b"] < 0.5
+    assert rates["harmful windows"] == 30
+
+
+def test_detection_table_leaves_a_gap_where_nothing_was_harmful():
+    d = R.relabel(table(), 0.10)  # every F1_x drop is 0.05, so no window is harmful
+    t = R.detection_table(d, "F1_x")
+    assert t.set_index("detector").loc["a", "0.5"] != t.set_index("detector").loc["a", "0.5"]  # NaN
+    assert t.set_index("detector").loc["harmful windows", "0.5"] == 0
+
+
+def test_report_lists_detection_by_severity():
+    text = R.report(table(), min_drops=(0.02,), n_boot=50)
+    assert "Harmful windows detected, by severity" in text and "\nF1_x\n" in text
+
+
+def test_control_alarm_table_splits_false_alarms_by_severity():
+    d = R.relabel(table(), 0.02)
+    t = R.control_alarm_table(d, "H_y").set_index("detector")
+    assert list(t.columns) == ["1"]
+    assert t.loc["windows", "1"] == 30
+    # neither detector separates the control from clean, so both sit near the clean rate
+    assert t.loc["a", "1"] < 0.3 and t.loc["b", "1"] < 0.3
+
+
+def test_control_alarm_table_leaves_out_harmful_windows_of_a_control():
+    d = R.relabel(table(), 0.02)
+    d.loc[d.failure.eq("H_y") & d.trial.eq(0), "harmful"] = True
+    t = R.control_alarm_table(d, "H_y").set_index("detector")
+    assert t.loc["windows", "1"] == 27
+
+
+def test_report_lists_control_false_alarms_by_severity():
+    text = R.report(table(), min_drops=(0.02,), n_boot=50)
+    assert "False alarms on harmless controls, by severity" in text and "\nH_y\n" in text
