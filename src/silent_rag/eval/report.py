@@ -11,7 +11,8 @@ table, so any min_drop works on one run):
    (`bootstrap_auroc_ci`). Negatives are clean windows plus controls that stayed
    harmless, as in `compute_auroc`. A one-seed run has no CI.
 3. Each detector's false alarms on clean windows and on every negative control, and the
-   earliest severity it reliably detects, at a threshold set for 5% false alarms on
+   earliest severity it reliably detects, then the share of harmful windows it catches at
+   every severity of every failure, at a threshold set for 5% false alarms on
    clean windows. Leave-one-seed-out (`thresholds.out_of_seed_thresholds`): each seed is
    scored against a threshold set on the other seeds' clean windows, never its own, and
    the table gives the mean over seeds and the worst seed. Needs two or more seeds.
@@ -41,6 +42,7 @@ from silent_rag.eval.detector_scoring import (
     compute_auroc,
     earliest_detectable_severity,
     false_alarm_rate,
+    severity_detection_table,
 )
 from silent_rag.eval.thresholds import out_of_seed_thresholds
 
@@ -110,6 +112,24 @@ def alarm_table(df: pd.DataFrame, rate: float = 0.05) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def detection_table(df: pd.DataFrame, failure: str, rate: float = 0.05) -> pd.DataFrame:
+    """Share of harmful windows each detector catches, at each severity of one failure (#16).
+
+    Same leave-one-seed-out thresholds as alarm_table. Earliness assumes damage grows with
+    severity; for a failure whose damage shrinks with severity (an index built without
+    normalization) the per-severity rates are the number to report. A cell is NaN when
+    that severity has no harmful windows. The last row counts the harmful windows."""
+    lines = out_of_seed_thresholds(df, rate)
+    shift = pd.Series(list(zip(df.detector.astype(str), df.seed)), index=df.index).map(lines)
+    shifted = df.assign(score=df.score - shift)
+    rows, counts = [], None
+    for det in sorted(df.detector.unique()):
+        t = severity_detection_table(shifted, det, failure, 0.0)
+        rows.append({"detector": det, **{f"{s:g}": v for s, v in zip(t.severity, t.tpr_when_harmful)}})
+        counts = {"detector": "harmful windows", **{f"{s:g}": float(n) for s, n in zip(t.severity, t.n_harmful)}}
+    return pd.DataFrame(rows + [counts])
+
+
 def cost_table(df: pd.DataFrame) -> pd.DataFrame:
     def ms(x):
         return x * 1000
@@ -166,6 +186,11 @@ def report(df: pd.DataFrame, min_drops=(0.0, 0.02, 0.06), n_boot: int = 1000) ->
             out.append("\n### False alarms and earliest detection, at 5% false alarms on clean windows "
                        "(leave one seed out: mean over seeds and worst seed)\n")
             out.append(markdown(alarm_table(d)))
+            harmful = sorted(d.loc[d.expected_harmful & d.failure.ne("clean"), "failure"].unique())
+            out.append("\n### Harmful windows detected, by severity (same thresholds)\n")
+            for f in harmful:
+                out.append(f"\n{f}\n")
+                out.append(markdown(detection_table(d, f)))
     return "\n".join(out) + "\n"
 
 
