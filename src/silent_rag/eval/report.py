@@ -12,7 +12,7 @@ table, so any min_drop works on one run):
    harmless, as in `compute_auroc`. A one-seed run has no CI.
 3. Each detector's false alarms on clean windows and on every negative control, and the
    earliest severity it reliably detects, then the share of harmful windows it catches at
-   every severity of every failure, at a threshold set for 5% false alarms on
+   every severity of every failure and its false alarms at every severity of every control, at a threshold set for 5% false alarms on
    clean windows. Leave-one-seed-out (`thresholds.out_of_seed_thresholds`): each seed is
    scored against a threshold set on the other seeds' clean windows, never its own, and
    the table gives the mean over seeds and the worst seed. Needs two or more seeds.
@@ -130,6 +130,25 @@ def detection_table(df: pd.DataFrame, failure: str, rate: float = 0.05) -> pd.Da
     return pd.DataFrame(rows + [counts])
 
 
+def control_alarm_table(df: pd.DataFrame, control: str, rate: float = 0.05) -> pd.DataFrame:
+    """False alarms on one harmless control at each of its severities, with the same
+    leave-one-seed-out thresholds as alarm_table (which pools the severities). Windows
+    of the control that did turn out harmful are left out. The last row counts the
+    windows each rate is over."""
+    lines = out_of_seed_thresholds(df, rate)
+    rows = df[df.failure.eq(control) & ~df.harmful]
+    if rows.empty:
+        raise ValueError(f"no non-harmful windows for control {control!r}")
+    shift = pd.Series(list(zip(rows.detector.astype(str), rows.seed)), index=rows.index).map(lines)
+    alarm = (rows.score - shift).gt(0)
+    out, counts = [], None
+    for det, g in rows.assign(alarm=alarm).groupby("detector", sort=True):
+        by = g.groupby("severity").alarm
+        out.append({"detector": det, **{f"{s:g}": float(v) for s, v in by.mean().items()}})
+        counts = {"detector": "windows", **{f"{s:g}": float(n) for s, n in by.size().items()}}
+    return pd.DataFrame(out + [counts])
+
+
 def cost_table(df: pd.DataFrame) -> pd.DataFrame:
     def ms(x):
         return x * 1000
@@ -191,6 +210,11 @@ def report(df: pd.DataFrame, min_drops=(0.0, 0.02, 0.06), n_boot: int = 1000) ->
             for f in harmful:
                 out.append(f"\n{f}\n")
                 out.append(markdown(detection_table(d, f)))
+            controls = sorted(d.loc[~d.expected_harmful & d.failure.ne("clean"), "failure"].unique())
+            out.append("\n### False alarms on harmless controls, by severity (same thresholds)\n")
+            for c in controls:
+                out.append(f"\n{c}\n")
+                out.append(markdown(control_alarm_table(d, c)))
     return "\n".join(out) + "\n"
 
 

@@ -131,3 +131,24 @@ def test_detection_table_leaves_a_gap_where_nothing_was_harmful():
 def test_report_lists_detection_by_severity():
     text = R.report(table(), min_drops=(0.02,), n_boot=50)
     assert "Harmful windows detected, by severity" in text and "\nF1_x\n" in text
+
+
+def test_control_alarm_table_splits_false_alarms_by_severity():
+    d = R.relabel(table(), 0.02)
+    t = R.control_alarm_table(d, "H_y").set_index("detector")
+    assert list(t.columns) == ["1"]
+    assert t.loc["windows", "1"] == 30
+    # neither detector separates the control from clean, so both sit near the clean rate
+    assert t.loc["a", "1"] < 0.3 and t.loc["b", "1"] < 0.3
+
+
+def test_control_alarm_table_leaves_out_harmful_windows_of_a_control():
+    d = R.relabel(table(), 0.02)
+    d.loc[d.failure.eq("H_y") & d.trial.eq(0), "harmful"] = True
+    t = R.control_alarm_table(d, "H_y").set_index("detector")
+    assert t.loc["windows", "1"] == 27
+
+
+def test_report_lists_control_false_alarms_by_severity():
+    text = R.report(table(), min_drops=(0.02,), n_boot=50)
+    assert "False alarms on harmless controls, by severity" in text and "\nH_y\n" in text
