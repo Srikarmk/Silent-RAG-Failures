@@ -21,6 +21,9 @@ dependencies = [
 dev = ["pytest", "pre-commit", "nbstripout"]
 judge = ["anthropic"]  # the LLM judge (#26); nothing else calls an API
 
+[project.scripts]
+silent-rag-monitor = "silent_rag.monitor:main"
+
 [build-system]
 requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"

@@ -9,7 +9,7 @@
 ![Python](https://img.shields.io/badge/python-3.10%2B-3776ab?style=flat-square&logo=python&logoColor=white)
 ![Data](https://img.shields.io/badge/data-BEIR-10b981?style=flat-square)
 
-[Motivation](#motivation) · [Approach](#approach) · [Failures](#failure-families) · [Detectors](#detectors) · [Evaluation](#evaluation) · [Early results](#early-results) · [Timeline](#timeline)
+[Motivation](#motivation) · [Approach](#approach) · [Failures](#failure-families) · [Detectors](#detectors) · [Evaluation](#evaluation) · [Early results](#early-results) · [Timeline](#timeline) · [Monitoring your own system](#monitoring-your-own-system)
 
 </div>
 
@@ -248,6 +248,49 @@ class MyDetector(Detector):
 
 An `Observation` holds what a production system could log (query ids, texts and embeddings, top-k ids and scores, the index rows with their ids and texts, and with `score_depth` set, each query's deeper score list in `deep_scores`) and deliberately no qrels. Treat it as read-only. A detector that needs to re-embed overrides `attach(retriever)`, which gets the clean retriever. The runner makes a fresh detector for each dataset and seed and calls `attach` once, just before `fit()`. New modules in `inject/` and `detect/` are picked up automatically.
 
+## Monitoring your own system
+
+`silent-rag-monitor` runs the benchmark's cheap checks on your own retrieval logs. It needs no relevance labels, no model and no API key. All it reads is the similarity scores of each query's top 10 results.
+
+**Try it first.** The demo builds logs from NFCorpus, breaks part of them on purpose, and prints what the monitor says next to what really happened to nDCG@10. It downloads about 180 MB the first time.
+
+```bash
+silent-rag-monitor demo
+```
+
+On our machine both clean windows stayed quiet, all four harmful windows alarmed (two with half the index on another model, two with 10% of documents indexed without normalization), and one of the two windows after a harmless full model switch raised a false alarm.
+
+**On your logs.** Write one JSON line per query, in the order they arrived:
+
+```json
+{"query_id": "q1", "scores": [0.71, 0.69, 0.66, 0.65, 0.64, 0.62, 0.61, 0.61, 0.60, 0.58]}
+```
+
+Scores are similarities, sorted high to low, at least 10 per query. An optional `time` field labels the windows, and other fields are ignored. Parquet or CSV with `query_id` and `scores` columns work too. If your vector store returns distances, add `--distances`.
+
+```bash
+silent-rag-monitor fit   --log last_week.jsonl --out baseline.json    # from a period you trust
+silent-rag-monitor check --log today.jsonl --baseline baseline.json   # exits 1 if anything alarms
+```
+
+`fit` uses half the baseline as the reference and the other half to set each alarm threshold, so that 5% of clean windows of 100 queries alarm. Give it at least 1,000 queries. `check` cuts the new log into consecutive windows of 100 and reports which checks alarm, how far the mean top-1 score moved, and what the benchmark saw behind that pattern. `--json` gives the same as JSON, and the exit code (0 quiet, 1 alarm, 2 bad input) lets you run it from cron or CI.
+
+The default checks are `qpp_max`, `ks_top1` and `psi_mean10`. `qpp_max` caught partial model upgrades best (AUROC 0.92 to 0.96 held out) but only sees scores falling. The other two caught every harmful window of missing normalization, which raises scores. `--checks` picks others, and `silent-rag-monitor checks` lists them.
+
+An alarm means the scores look different from your baseline, not that answers got worse. A full, intended model switch and a change in what users ask set the checks off too. Treat an alarm as the cue to look at a sample of queries or run a quality check, and refit the baseline after any intended change to the model, the index or k.
+
+From Python:
+
+```python
+from silent_rag.monitor import Monitor, make_log
+
+monitor = Monitor.fit(make_log(baseline_scores))   # array of shape (n_queries, 10)
+for window in monitor.check(make_log(today_scores)):
+    print(window.alarm, window.reading())
+```
+
+The monitor itself only uses numpy, pandas and SciPy. `pip install -e .` also installs the benchmark's dependencies (PyTorch, sentence-transformers, FAISS); if you only want the monitor, `pip install numpy pandas scipy pyarrow` and then `pip install --no-deps -e .` is enough for everything except `demo`.
+
 ## Repository
 
 ```text
@@ -259,6 +302,8 @@ src/silent_rag/
   detect/             label-free detectors
   eval/               ground truth (nDCG drop, bootstrap), window-size analysis, results table
   run.py              experiment runner
+  monitor.py          silent-rag-monitor: the cheap checks on your own logs
+  monitor_demo.py     its NFCorpus demo
 configs/              dev.yaml (NFCorpus), final.yaml (held-out)
 experiments/          one-off analyses (baseline CIs, window size, truncation)
 notebooks/            exploration only
