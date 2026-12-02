@@ -19,6 +19,21 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: pytest -q
 
+  # silent-rag-monitor from a plain install: the core dependencies only, no torch and no
+  # bench extra, so a team that only wants the monitor gets a small install that works
+  monitor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -e . pytest
+      - run: python -c "import importlib.util as u, sys; got = [m for m in ('torch', 'sentence_transformers', 'faiss') if u.find_spec(m)]; sys.exit(f'a plain install pulled in {got}' if got else 0)"
+      - run: pytest -q tests/test_monitor.py
+      - run: silent-rag-monitor checks
+
   # The real pipeline end to end on a machine that isn't ours (#34): download NFCorpus
   # and two models, embed, inject, detect, and build the report. Not a result, a check
   # that a fresh checkout runs. It downloads ~180 MB from the Hugging Face Hub, so on a
@@ -38,7 +53,7 @@ jobs:
           path: ~/.cache/huggingface
           key: hf-${{ hashFiles('configs/smoke.yaml', 'src/silent_rag/data.py') }}
       - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
-      - run: pip install -e .
+      - run: pip install -e ".[bench]"
       - run: python -m silent_rag.run --config configs/smoke.yaml
       - run: python -m silent_rag.eval.report results/smoke.parquet --min-drop 0.02 --n-boot 100 --out results/smoke.md
       - run: cat results/smoke.md >> "$GITHUB_STEP_SUMMARY"

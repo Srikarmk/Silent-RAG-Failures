@@ -139,7 +139,7 @@ We wrap up on **December 1**. Each milestone below has its issues on the [projec
 
 ## Running it
 
-**Setup** (Python 3.10 to 3.14; 3.15 has no scikit-learn wheels yet, so the install fails there)
+**Setup** (Python 3.10 or newer; we've run it on 3.14 and 3.15)
 
 ```bash
 git clone https://github.com/Srikarmk/Silent-RAG-Failures.git
@@ -289,7 +289,13 @@ for window in monitor.check(make_log(today_scores)):
     print(window.alarm, window.reading())
 ```
 
-The monitor itself only uses numpy, pandas and SciPy. `pip install -e .` also installs the benchmark's dependencies (PyTorch, sentence-transformers, FAISS); if you only want the monitor, `pip install numpy pandas scipy pyarrow` and then `pip install --no-deps -e .` is enough for everything except `demo`.
+**Install.** The monitor only needs numpy, pandas, SciPy and pyarrow, so a plain install is small:
+
+```bash
+pip install "silent-rag @ git+https://github.com/Srikarmk/Silent-RAG-Failures.git"
+```
+
+`demo` uses the benchmark's pipeline, so it needs the `bench` extra (PyTorch, sentence-transformers, FAISS and the datasets library): `pip install "silent-rag[bench] @ git+https://github.com/Srikarmk/Silent-RAG-Failures.git"`.
 
 ## Repository
 

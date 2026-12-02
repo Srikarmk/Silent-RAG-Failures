@@ -143,6 +143,16 @@ def test_load_refuses_a_file_that_is_not_a_baseline(tmp_path):
         Monitor.load(tmp_path / "x.json")
 
 
+def test_the_monitor_imports_without_the_benchmark_stack():
+    import subprocess
+    import sys
+
+    code = ("import sys, silent_rag.monitor; "
+            "print([m for m in ('torch', 'sentence_transformers', 'faiss', 'datasets', 'yaml') if m in sys.modules])")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout
+    assert out.strip() == "[]"
+
+
 def test_cli_exit_codes(tmp_path, capsys):
     base = write_jsonl(tmp_path / "base.jsonl", scores(1200))
     b = tmp_path / "b.json"

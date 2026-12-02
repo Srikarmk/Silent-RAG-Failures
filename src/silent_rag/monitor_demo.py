@@ -53,6 +53,12 @@ def write_log(path: Path, ids, scores) -> None:
 
 
 def demo(out: Path) -> int:
+    import importlib.util
+
+    missing = [m for m in ("sentence_transformers", "faiss", "datasets") if importlib.util.find_spec(m) is None]
+    if missing:
+        raise ValueError(f"the demo runs the benchmark's pipeline, which needs {', '.join(missing)}: "
+                         "pip install 'silent-rag[bench]' (fit and check don't need them)")
     from silent_rag.inject.base import REGISTRY as INJECTORS
     from silent_rag.run import load_plugins, read_only, window_queries
 
