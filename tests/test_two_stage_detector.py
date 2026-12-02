@@ -60,7 +60,32 @@ def test_everything_flagged_scores_like_the_judge_alone(setup):
     t = run(threshold=-1e9)
     assert (t["score"]["two_stage"] >= 0).all() and (t["score"]["two_stage"] > 0).any()
     assert (t["cost_usd"]["two_stage"] > 0).all()
-    assert (t["cost_s"]["two_stage"] >= t["cost_s"][Spread.name]).all()
+    assert (t["cost_s"]["two_stage"] > 0).all()
+
+
+def test_a_judged_window_costs_stage1_plus_the_judge():
+    # Two separately timed detectors can't be compared (wall-clock noise made the old check
+    # flaky), so give each stage a known cost and check that two_stage adds them up.
+    class Stage1:
+        def score(self, window):
+            return 1.0
+
+    class Judge:
+        last_cost_s, last_cost_usd = 0.0, 0.0
+
+        def score(self, window):
+            self.last_cost_s, self.last_cost_usd = 5.0, 0.01
+            return 0.3
+
+    d = TwoStage(stage1_threshold=0.5, stage1=Spread.name)
+    d.stage1, d.judge = Stage1(), Judge()
+    assert d.score(None) == 0.3
+    assert 5.0 <= d.last_cost_s < 5.1
+    assert d.last_cost_usd == 0.01
+
+    d.stage1_threshold = 2.0
+    assert d.score(None) == UNJUDGED
+    assert 0 <= d.last_cost_s < 0.1 and d.last_cost_usd == 0.0
 
 
 def test_only_windows_above_the_threshold_are_judged(setup):
