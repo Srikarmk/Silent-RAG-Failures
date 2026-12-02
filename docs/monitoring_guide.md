@@ -4,11 +4,23 @@ A practical guide for teams running RAG: what to watch, which check catches whic
 
 > **Draft (#32).** Each section has an owner, following the split in #32. Numbers marked *dev* are from NFCorpus (or MLDR for F3); the rest are held-out results on SciFact and FiQA from the final run (#29).
 
-## In one paragraph
+## In short
 
 *Draft (Srikar), edit freely.*
 
-Watch the top retrieval score (`qpp_max`) all the time. It is free, and on the held-out sets it caught a half-finished embedding upgrade with an AUROC of 0.92–0.96. It only alarms when scores fall, so pair it with a KS or PSI test on the same scores: that test caught every harmful window of an index built partly without normalization, which `qpp_max` ranked backwards. Run the re-embedding check after every re-indexing job, not continuously, because it catches a stalled upgrade from 10% of the index but fires on every model change, good or bad. Treat any drift alarm as "something changed" and confirm it with a relevance check before acting. Calibrate thresholds on several normal periods, and validate content before it enters the index: no score-based check saw off-topic documents.
+- **Watch the top retrieval score (`qpp_max`) all the time.** It is free, and on the held-out sets it caught a half-finished embedding upgrade with an AUROC of 0.92–0.96.
+- **Pair it with a KS or PSI test on the same scores.** `qpp_max` only alarms when scores fall. The KS test caught every harmful window of an index built partly without normalization, which `qpp_max` ranked backwards.
+- **Run the re-embedding check after every re-indexing job, not continuously.** It catches a stalled upgrade from 10% of the index, but it fires on every model change, good or bad.
+- **Treat any drift alarm as "something changed",** and confirm it with a relevance check before acting.
+- **Calibrate thresholds on several normal periods,** and refit them after any intended change to the model or the index.
+- **Validate content before it enters the index.** No score-based check saw off-topic documents.
+
+**Limitations.** Read every number in this guide with these in mind:
+- **Three small public datasets.** We tuned on NFCorpus and tested on SciFact and FiQA: 3.6k to 57k documents, all English, all short (abstracts and forum posts; F3 used MLDR). A production index can behave differently.
+- **Injected failures, not real incidents.** We simulated each failure at fixed severities. Real ones can be messier or combine.
+- **One setup.** One retriever model, windows of 100 queries, top 10 results. Thresholds and raw scores don't carry over to another model, index or window size, so each team has to calibrate on its own traffic.
+- **False alarms are real and uneven.** Thresholds set for 5% false alarms on other seeds gave 5–10% on average on NFCorpus, but `qpp_max` gave 25% on SciFact, up to 75% on an unlucky seed, and every check alarmed on some harmless changes.
+- **Gaps.** Questions outside the corpus (F4) weren't tested, and no cheap check catches off-topic documents (F2).
 
 ## The failures, and the changes that aren't failures
 
@@ -22,11 +34,11 @@ Each failure is an operational accident, not an attack, and we set its severity 
 - **F4, questions outside the corpus.** Not tested, because there is no ground truth for them (see "What we didn't test").
 - **F5, configuration mismatch.** New documents arrive through a second pipeline that skips the model's normalization step. Their vectors are longer, so they outrank everything. It did the most damage at the smallest dose: with 10% of documents affected, 0.200 (*dev*), then 0.450 / 0.317. The damage shrinks as more documents are affected, because unnormalized vectors start competing with each other. The question-side variant, CLS pooling instead of mean pooling, cost only 0.025 (*dev*).
 
-**Changes that aren't failures.** These look big to a monitor but don't make retrieval worse:
-- re-embedding some documents with 512 tokens instead of 256 (within ±0.004);
-- switching documents and questions to a new model together, which improved retrieval (+0.025 / +0.052 *dev*, +0.113 / +0.156 SciFact, +0.010 / +0.020 FiQA);
-- a shift in what users ask about, with no change to the index;
-- questions encoded without normalization, which scales each question's scores without changing the ranking.
+**Changes that aren't failures.** These look big to a monitor but don't make retrieval worse. Each one is the harmless twin of a failure, so it tests whether a check measures damage or only change:
+- **Mixed truncation:** re-embedding some documents with 512 tokens instead of 256 (within ±0.004). Some vectors no longer match the rest, as in F1, but retrieval is unaffected. A check that alarms here can't tell a partial upgrade from harmless re-embedding.
+- **Full model switch:** documents and questions moved to a new model together, which improved retrieval (+0.025 / +0.052 *dev*, +0.113 / +0.156 SciFact, +0.010 / +0.020 FiQA). This is F1 finished properly, so it tests whether a check can tell a broken migration from a completed one.
+- **Topic shift:** users start asking about different topics, with no change to the index. Scores move because the questions changed, so it tests whether a check confuses a change in traffic with a change in the system.
+- **Questions without normalization:** this scales each question's scores without changing the ranking. It is the question-side twin of F5, so it tests whether a check reacts to the score scale or to the ranking.
 
 A monitor that fires on these pages someone after a planned upgrade that made search better. Teams learn to ignore it, and then it misses the real failure. Every alarm on them counts as a false alarm in this guide.
 
@@ -47,6 +59,17 @@ AUROC of harmful windows against clean and harmless-control windows, at `min_dro
 | Retrieved-docs classifier | 0.10–0.45 | 0.41 | 0.55 | **0.84–0.89** | 100% / 100% |
 
 \*`canary` caught every harmful F2 window on NFCorpus (#98), but that AUROC was against clean windows only, so it isn't comparable with this table.
+
+Each AUROC pools every severity, from 10% to 90% of the index affected, so a check that only catches the worst cases still scores well. The share of harmful windows caught at each severity, held out (range over SciFact and FiQA and both replacement models, thresholds at 5% clean false alarms, #104):
+
+| Check | F1 at 10% | 30% | 50% | 70–90% | F5 at every severity (10–90%) |
+|---|---|---|---|---|---|
+| `qpp_max` | 27–33% | 48–64% | 97–100% | 100% | 0% |
+| `ks_top1` | 8–14% | 29–52% | 88–98% | 100% | 100% |
+| `psi_mean10` | 16–28% | 34–43% | 41–92% | 100% | 100% |
+| `re_embed`, `canary` | 100% | 100% | 100% | 100% | `canary` 100%, `re_embed` 0% |
+
+So the score checks catch a stalled upgrade reliably once half the index is affected, and a third of the time or less at 10%. `re_embed` and `canary` catch it from 10%, at the cost of alarming on every model change. F5 does the most damage at its lowest severity, and the checks that catch it catch every harmful window at every severity.
 
 What the table says:
 - No single check covers every failure. `qpp_max` and a KS test together catch F1, F3 and F5.
@@ -167,7 +190,7 @@ For nonmonotonic failures, detection rates should be reported at individual seve
 
 *Owner: Srikar.*
 
-**Combining the cheap checks** (#75, #80). `combined_scores` is a logistic regression over the 11 score-based detectors (KS, PSI and QPP on the retrieval scores), trained on dev windows that include the negative controls, so it learns damage rather than change.
+**Combining the cheap checks** (#75, #80). `combined_scores` is a logistic regression over the 11 score-based detectors (KS, PSI and QPP on the retrieval scores), trained on dev windows that include the negative controls, so it learns damage rather than change. The weights come from NFCorpus only. We applied them unchanged to SciFact and FiQA (below), where they still worked on F1, so the weights transfer across these datasets. The alarm threshold doesn't: raw scores sit at different levels on each dataset, so each one needs its own threshold from its own clean windows.
 
 - It beats the best single cheap detector by about 0.04 AUROC on F1 (0.90 against 0.86 for `qpp_max`, *dev*), and costs 6 ms a check.
 - It still fires on harmless changes: 13–26% false alarms on clean and control windows, depending on the threshold. Like every score detector, it misses F2.
