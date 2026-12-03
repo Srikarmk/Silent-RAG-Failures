@@ -46,7 +46,7 @@ its mean nDCG@10 drop. The dash-dotted line is 0.25, the dotted one `min_drop` 0
 |---|---|---|---|---|
 | Median PSI on clean windows | 0.179 | 0.197 | 0.180 | 0.193 |
 | Clean windows over 0.25 | 26% | 32% | 22% | 31% |
-| Clean 95th percentile (#23) | 0.359 | 0.372 | 0.399 | 0.354 |
+| Clean 95th percentile (#23: `configs/thresholds.json`, seeds 0–6 of `dev_full`) | 0.359 | 0.372 | 0.399 | 0.354 |
 | Topic shift 0.5, windows over 0.25 | 70% | 53% | 77% | 64% |
 | Full swap to bge, windows over 0.25 | 100% | 100% | 100% | 100% |
 
@@ -69,9 +69,13 @@ The nDCG@10 drop at which the median window crosses 0.25 (`crossing.csv`):
 - By F1 at severity 0.3, 71% (all-MiniLM) and 99% (bge) of windows are already harmful, but
   `psi_top1` and `psi_mean10` flag only 37–39% of those harmful windows, barely more than the
   22–26% of clean windows they flag
-- `psi_gap` doesn't move with F1 at any severity, and `psi_std10` only at all-MiniLM 0.9
+- Up to severity 0.9, `psi_gap`'s median never reaches 0.25 on F1, and `psi_std10`'s only at all-MiniLM 0.9
 - On F2 (drops up to 0.016, harmful in 24% of windows at 0.9) no feature's median moves
   off its clean level
+
+**On the full dev run.** `analyze.py --results results/dev_full.parquet` (#79) matches this run exactly on every condition the two share, and adds two F1 partners and severity 1.0:
+- `psi_top1` crosses at a drop of 0.069 (gte-small) and 0.062 (all-MiniLM-L12), `psi_mean10` at 0.054 and 0.050, all between severity 0.3 and 0.5, so the same picture holds across four replacement models
+- `psi_gap` and `psi_std10` do cross for bge-small and gte-small, but only between 0.9 and 1.0, when the whole index is replaced (drop ~0.20). `psi_std10` crosses for all-MiniLM-L12 between 0.7 and 0.9 (drop 0.130)
 
 ![psi_top1 on every window](psi_top1_windows.png)
 
@@ -87,8 +91,11 @@ the run.
 > topic, every window after a full swap to a model with a different score scale). Real damage,
 > meanwhile, has to be large before PSI notices: on the top-1 and mean top-10 scores the median
 > window only crosses 0.25 at an nDCG@10 drop of 0.04–0.07, when most windows are already
-> harmful, and on the top-1/top-2 gap and the spread of the top 10 it barely moves at all.
+> harmful, and on the top-1/top-2 gap and the spread of the top 10 it doesn't cross until nearly
+> the whole index is replaced.
 > Distractor documents (F2) don't move PSI on any feature. If you use PSI, compute it on a
 > level feature (top-1 or mean top-10 score), set its threshold from your own clean windows at
 > your window size (0.35–0.40 here for 5% false alarms, #23), and read an alarm as "the scores
 > changed", not "retrieval got worse".
+
+`silent-rag-monitor` (#108) does this by default: `psi_mean10` is one of its three checks, with the threshold set from the team's own clean windows.
