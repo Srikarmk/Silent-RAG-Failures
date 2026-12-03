@@ -8,6 +8,7 @@ results/*.parquet
 # python
 __pycache__/
 *.egg-info/
+build/
 .venv/
 venv/
 .ipynb_checkpoints/

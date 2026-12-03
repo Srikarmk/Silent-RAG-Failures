@@ -9,7 +9,7 @@
 ![Python](https://img.shields.io/badge/python-3.10%2B-3776ab?style=flat-square&logo=python&logoColor=white)
 ![Data](https://img.shields.io/badge/data-BEIR-10b981?style=flat-square)
 
-[Motivation](#motivation) · [Approach](#approach) · [Failures](#failure-families) · [Detectors](#detectors) · [Evaluation](#evaluation) · [Early results](#early-results) · [Timeline](#timeline)
+[Motivation](#motivation) · [Approach](#approach) · [Failures](#failure-families) · [Detectors](#detectors) · [Evaluation](#evaluation) · [Early results](#early-results) · [Timeline](#timeline) · [Monitoring your own system](#monitoring-your-own-system)
 
 </div>
 
@@ -139,7 +139,7 @@ We wrap up on **December 1**. Each milestone below has its issues on the [projec
 
 ## Running it
 
-**Setup** (Python 3.10 to 3.14; 3.15 has no scikit-learn wheels yet, so the install fails there)
+**Setup** (Python 3.10 or newer; we've run it on 3.14 and 3.15)
 
 ```bash
 git clone https://github.com/Srikarmk/Silent-RAG-Failures.git
@@ -149,17 +149,23 @@ pip install -e ".[dev]"
 pytest
 ```
 
+`pip install -e ".[dev]"` takes the newest releases. For the exact versions we tested with, install `requirements-lock.txt` first (`pip install -r requirements-lock.txt && pip install -e . --no-deps`). A fresh install a day newer than our dev environment (torch 2.15 vs 2.14, newer transformers, pandas and datasets) gave identical nDCG drops and p-values on `configs/dev.yaml`.
+
 On Windows (PowerShell), activate with `.venv\Scripts\Activate.ps1` instead of `source .venv/bin/activate`. If PowerShell refuses to run the script, allow it for the current session first with `Set-ExecutionPolicy -Scope Process RemoteSigned`.
 
-On a Mac, if anything that uses both faiss and torch exits with no error, prefix commands with `KMP_DUPLICATE_LIB_OK=TRUE OMP_NUM_THREADS=1`.
+On a Mac, faiss and torch together segfault (exit 139, no error message) unless OpenMP runs one thread. `import silent_rag` sets `OMP_NUM_THREADS=1` and `KMP_DUPLICATE_LIB_OK=TRUE` for you on macOS, unless you've set them yourself. That also limits torch to one thread, so the first embedding of a corpus is slower than it could be; it's how every run so far was made. A script or notebook that imports faiss or torch *before* `silent_rag` still needs them set first.
 
 **Run**
 
 ```bash
 python -m silent_rag.run --list                                # registered failures and detectors
+python -m silent_rag.run --config configs/smoke.yaml           # end-to-end check, a few minutes on a laptop CPU, plus first-time downloads
 python -m silent_rag.run --config configs/dev.yaml             # development run, NFCorpus only
 python -m silent_rag.run --config configs/final.yaml --final   # held-out run, SciFact + FiQA
+python -m silent_rag.eval.report results/dev.parquet           # the tables, as Markdown
 ```
+
+`configs/dev.yaml` took 26 minutes from a fresh clone with empty caches (M5 Pro, CPU), downloads included. The report prints, for each `min_drop` (0, 0.02 and 0.06 by default, recomputed from the table): how often each condition is harmful, AUROC for every detector and failure with 95% seed CIs, and each detector's false alarms on clean windows and the negative controls, with the earliest detected severity, at a threshold set for 5% false alarms on clean windows. That threshold is set leave-one-seed-out, so each seed is scored against the other seeds' clean windows; the table gives the mean over seeds and the worst seed. `--out report.md` writes it to a file. CI runs `configs/smoke.yaml` and the report on every pull request, on a fresh Ubuntu machine; on a pull request a failure there (usually a Hub download) is a warning, on main it fails.
 
 Datasets (`nfcorpus`, `scifact`, `fiqa`) download from the Hugging Face Hub at pinned revisions. Corpus embeddings are cached under `cache/embeddings/` (or `$SILENT_RAG_CACHE/embeddings/`), keyed on the model, its revision, the settings that change the vectors and the corpus text itself, so only the first run of a setup embeds the corpus. The runner refuses SciFact and FiQA unless `--final` is passed.
 
@@ -242,6 +248,55 @@ class MyDetector(Detector):
 
 An `Observation` holds what a production system could log (query ids, texts and embeddings, top-k ids and scores, the index rows with their ids and texts, and with `score_depth` set, each query's deeper score list in `deep_scores`) and deliberately no qrels. Treat it as read-only. A detector that needs to re-embed overrides `attach(retriever)`, which gets the clean retriever. The runner makes a fresh detector for each dataset and seed and calls `attach` once, just before `fit()`. New modules in `inject/` and `detect/` are picked up automatically.
 
+## Monitoring your own system
+
+`silent-rag-monitor` runs the benchmark's cheap checks on your own retrieval logs. It needs no relevance labels, no model and no API key. All it reads is the similarity scores of each query's top 10 results.
+
+**Try it first.** The demo builds logs from NFCorpus, breaks part of them on purpose, and prints what the monitor says next to what really happened to nDCG@10. It downloads about 180 MB the first time.
+
+```bash
+silent-rag-monitor demo
+```
+
+On our machine both clean windows stayed quiet, all four harmful windows alarmed (two with half the index on another model, two with 10% of documents indexed without normalization), and one of the two windows after a harmless full model switch raised a false alarm.
+
+**On your logs.** Write one JSON line per query, in the order they arrived:
+
+```json
+{"query_id": "q1", "scores": [0.71, 0.69, 0.66, 0.65, 0.64, 0.62, 0.61, 0.61, 0.60, 0.58]}
+```
+
+Scores are similarities, sorted high to low, at least 10 per query. An optional `time` field labels the windows, and other fields are ignored. Parquet or CSV with `query_id` and `scores` columns work too. If your vector store returns distances, add `--distances`.
+
+```bash
+silent-rag-monitor fit   --log last_week.jsonl --out baseline.json    # from a period you trust
+silent-rag-monitor check --log today.jsonl --baseline baseline.json   # exits 1 if anything alarms
+```
+
+`fit` uses half the baseline as the reference and the other half to set each alarm threshold, so that 5% of clean windows of 100 queries alarm. Give it at least 1,000 queries. `check` cuts the new log into consecutive windows of 100 and reports which checks alarm, how far the mean top-1 score moved, and what the benchmark saw behind that pattern. `--json` gives the same as JSON, and the exit code (0 quiet, 1 alarm, 2 bad input) lets you run it from cron or CI.
+
+The default checks are `qpp_max`, `ks_top1` and `psi_mean10`. `qpp_max` caught partial model upgrades best (AUROC 0.92 to 0.96 held out) but only sees scores falling. The other two caught every harmful window of missing normalization, which raises scores. `--checks` picks others, and `silent-rag-monitor checks` lists them.
+
+An alarm means the scores look different from your baseline, not that answers got worse. A full, intended model switch and a change in what users ask set the checks off too. Treat an alarm as the cue to look at a sample of queries or run a quality check, and refit the baseline after any intended change to the model, the index or k.
+
+From Python:
+
+```python
+from silent_rag.monitor import Monitor, make_log
+
+monitor = Monitor.fit(make_log(baseline_scores))   # array of shape (n_queries, 10)
+for window in monitor.check(make_log(today_scores)):
+    print(window.alarm, window.reading())
+```
+
+**Install.** The monitor only needs numpy, pandas, SciPy and pyarrow, so a plain install is small:
+
+```bash
+pip install "silent-rag @ git+https://github.com/Srikarmk/Silent-RAG-Failures.git"
+```
+
+`demo` uses the benchmark's pipeline, so it needs the `bench` extra (PyTorch, sentence-transformers, FAISS and the datasets library): `pip install "silent-rag[bench] @ git+https://github.com/Srikarmk/Silent-RAG-Failures.git"`.
+
 ## Repository
 
 ```text
@@ -253,6 +308,8 @@ src/silent_rag/
   detect/             label-free detectors
   eval/               ground truth (nDCG drop, bootstrap), window-size analysis, results table
   run.py              experiment runner
+  monitor.py          silent-rag-monitor: the cheap checks on your own logs
+  monitor_demo.py     its NFCorpus demo
 configs/              dev.yaml (NFCorpus), final.yaml (held-out)
 experiments/          one-off analyses (baseline CIs, window size, truncation)
 notebooks/            exploration only
