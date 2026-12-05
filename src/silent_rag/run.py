@@ -120,7 +120,7 @@ def check_frozen(config_path: str, out: Path, git=git, root: Path = ROOT) -> dic
         if path.exists():
             raise SystemExit(f"{path} already exists; the held-out run happens once, refusing to overwrite it")
     return {"commit": git("rev-parse", "HEAD"), "tag": sorted(tags)[-1],
-            "config": str(cfg.relative_to(root)), "config_sha1": hashlib.sha1(cfg.read_bytes()).hexdigest()}
+            "config": cfg.relative_to(root).as_posix(), "config_sha1": hashlib.sha1(cfg.read_bytes()).hexdigest()}
 
 
 def environment() -> dict:
