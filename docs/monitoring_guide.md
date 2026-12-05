@@ -269,6 +269,7 @@ python -m silent_rag.run --merge results/parts/final-s*.parquet --out results/fi
 - **Questions outside the corpus (F4, #13).** They have no relevance labels, so there is no ground truth for the damage. Out of scope.
 - **Real outdated documents.** F2 uses unrelated ArguAna passages. We didn't build HoH's real outdated-versus-updated pairs (#11). On FiQA, ArguAna's size caps F2 at 15% of the corpus, and at that level it did no measurable harm.
 - **One embedding model, one window size.** Every result uses multi-qa-MiniLM-L6 and 100-query windows. The held-out run has 3 seeds per dataset, so its per-seed false-alarm ranges are coarse.
+- **Calibrating each deployment on its own clean windows (#96).** A threshold pooled over seeds gives about 5% false alarms on average but up to 75% on a seed with an unlucky reference window (#91). A burn-in period on each deployment's first clean windows, or a larger reference window, might narrow that. We didn't test either.
 - **The LLM judge and two-stage monitoring on held-out data.** Each flagged window needs 500 uncached judge calls, so these are NFCorpus-only.
 - **Questions encoded with CLS pooling.** This F5 variant did 0.025 damage on NFCorpus, below what a 100-query window detects, so it wasn't in the held-out run.
 - **Maximum mean discrepancy** (#20, #97). Not merged in time for the frozen run.
