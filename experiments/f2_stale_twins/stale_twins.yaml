@@ -1,0 +1,42 @@
+# #11: outdated twins of relevant documents left in the index (F2_stale_twins). Dev only:
+# NFCorpus, never SciFact or FiQA. The negative controls are the held-out run's five
+# (configs/final.yaml), so AUROC uses the same negatives as everywhere else.
+# See experiments/f2_stale_twins/README.md.
+datasets: [nfcorpus]
+model: sentence-transformers/multi-qa-MiniLM-L6-cos-v1
+retriever:
+  revision: b207367332321f8e44f96e224ef15bc607f4dbf0
+  max_seq_length: 256  # title + text truncated at 256 tokens, no chunking (#5)
+failures:
+  F2_stale_twins:
+    injector: F2_stale_twins
+    severities: [0.1, 0.3, 0.5, 0.9, 1.0]
+  # negative controls (#9, #15, #72, #101), as in configs/final.yaml
+  H_mixed_truncation_512:
+    injector: H_mixed_truncation
+    severities: [0.1, 0.5, 0.9]
+    max_seq_length: 512
+  H_full_swap_minilm:
+    injector: H_full_swap
+    severities: [1.0]
+    alt_model: sentence-transformers/all-MiniLM-L6-v2
+    alt_revision: 1110a243fdf4706b3f48f1d95db1a4f5529b4d41
+  H_full_swap_bge:
+    injector: H_full_swap
+    severities: [1.0]
+    alt_model: BAAI/bge-small-en-v1.5
+    alt_revision: 5c38ec7c405ec4b44b94cc5a9bb96e735b38267a
+  H_query_topic_shift:
+    injector: H_query_topic_shift
+    severities: [0.1, 0.5, 0.9]
+    n_topics: 5
+    topic: 0
+  H_query_no_normalize:
+    injector: H_query_no_normalize
+    severities: [0.1, 0.5, 0.9]
+detectors: [ks_top1, ks_gap, ks_mean10, ks_std10, psi_top1, psi_gap, psi_mean10, psi_std10,
+            qpp_max, qpp_nqc, qpp_gap, re_embed, canary]
+window_size: 100
+min_drop: 0.02
+trials: 20
+seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]

@@ -455,6 +455,7 @@ def run_dataset(ds, retriever, cfg, failures: dict, rid: str | None = None) -> l
         made[label] = INJECTORS[name](**kwargs)
         # the queries an injector may move traffic to: never the reference window's
         made[label].query_pool = [state.query_ids[i] for i in pool]
+        made[label].qrels = ds.qrels  # ground truth, for injectors that pick relevant documents to damage
         made[label].attach(retriever, state)
 
     conditions = [("clean", 0.0)] + [(f, s) for f, (_, sevs, _) in failures.items() for s in sevs]

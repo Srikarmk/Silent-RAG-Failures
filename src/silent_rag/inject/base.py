@@ -24,6 +24,10 @@ class Injector(ABC):
     # Set by the runner before attach(): the query ids outside the reference window. An
     # injector that moves traffic to other queries of the dataset may only use these.
     query_pool: list[str] | None = None
+    # Set by the runner before attach(): the dataset's qrels (question id -> {doc id: grade}).
+    # Only for an injector that damages the documents users look for (F2_stale_twins picks
+    # relevant documents to give outdated twins); detectors never see qrels.
+    qrels: dict[str, dict[str, int]] | None = None
 
     def attach(self, retriever, state: RetrievalState) -> None:
         """Called with the clean retriever and the clean, read-only `state` before any
