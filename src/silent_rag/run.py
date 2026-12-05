@@ -45,7 +45,9 @@ from silent_rag.types import Observation
 DEFAULTS = {"k": 10, "seed": 0, "alpha": 0.05, "min_drop": 0.0}
 
 DEV_DATASETS = {"nfcorpus", "mldr_en"}  # MLDR: long docs for F3 (#12), not held out
-HELD_OUT = {"scifact", "fiqa"}
+# the final run's two held-out sets (#29), then the extra ones added after it to check the
+# conclusions on other domains; nothing is tuned on any of them
+HELD_OUT = {"scifact", "fiqa", "scidocs", "arguana", "cqadupstack_android", "cqadupstack_programmers"}
 ALIASES = {"fiqa-2018": "fiqa"}
 
 
