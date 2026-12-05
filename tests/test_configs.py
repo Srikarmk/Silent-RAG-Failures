@@ -27,6 +27,7 @@ def test_configs_are_valid(path):
     assert cfg["window_size"] > 0 and cfg["trials"] > 0
 
 
+@pytest.mark.real_model_check
 @pytest.mark.parametrize("path", CONFIGS, ids=lambda p: p.name)
 def test_configs_pass_injector_checks(path):
     """The real configs get past every injector's check_config, with the run_cfg run() builds.
@@ -36,8 +37,11 @@ def test_configs_pass_injector_checks(path):
     run_cfg = runner.injector_run_cfg(runner.default_retriever(cfg))
     # check_injectors turns every ValueError into SystemExit, so look for the not-cached case first
     for label, (name, _, params) in failures.items():
-        try:
-            INJECTORS[name].check_config(dict(params), run_cfg)
+        checker = getattr(INJECTORS[name], "model_checker", None)
+        if checker is None:
+            continue
+        try:  # check_config leaves a not-cached model to attach(), so call the check itself here
+            checker(params["alt_model"], params["alt_revision"], run_cfg["model"], run_cfg["revision"])
         except ModelNotCachedError as e:
             pytest.skip(f"{label}: {e}")
     runner.check_injectors(failures, run_cfg)

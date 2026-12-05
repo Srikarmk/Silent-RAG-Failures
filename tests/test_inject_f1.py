@@ -95,14 +95,21 @@ def test_check_config_passes_the_replacement_and_the_runs_baseline_to_the_checke
     assert fake_model_checker.calls == [(PINNED[1]["alt_model"], PINNED[1]["alt_revision"], CLEAN["model"], clean_revision)]
 
 
-@pytest.mark.parametrize("error", [ValueError("no Normalize module"), ModelNotCachedError("README.md is not cached")],
-                         ids=["rejected", "not-cached"])
-def test_checker_errors_become_the_labelled_stop(fake_model_checker, error):
+def test_checker_rejections_become_the_labelled_stop(fake_model_checker):
     load_plugins()
-    fake_model_checker.error = error
+    fake_model_checker.error = ValueError("no Normalize module")
     failures = {"F1_label": ("F1_partial_upgrade", [0.5], dict(PINNED[1]))}
-    with pytest.raises(SystemExit, match=f"^F1_label: {error}$"):
+    with pytest.raises(SystemExit, match="^F1_label: no Normalize module$"):
         runner.check_injectors(failures, CLEAN)
+
+
+def test_files_not_cached_yet_pass_the_config_check(fake_model_checker):
+    """A fresh machine has no model files before the first run downloads them, so check_config
+    leaves the check to attach() instead of stopping the run (#34)."""
+    load_plugins()
+    fake_model_checker.error = ModelNotCachedError("modules.json is not in the local Hugging Face cache")
+    runner.check_injectors({"F1_label": ("F1_partial_upgrade", [0.5], dict(PINNED[1]))}, CLEAN)
+    assert len(fake_model_checker.calls) == 1
 
 
 class SmallEncoder:
@@ -296,3 +303,31 @@ def test_apply_on_same_count_but_other_doc_ids_is_an_error(monkeypatch):
     with pytest.raises(ValueError, match="doc_ids don't match the state passed to attach") as err:
         inj.apply(reordered, 0.5, seed=0)
     assert "rows" not in str(err.value)
+
+
+def test_attach_checks_the_models_once_they_are_loaded(monkeypatch, fake_model_checker):
+    inj, _ = attached(monkeypatch, HashEncoder(), revision="cleanrev")
+    assert fake_model_checker.calls == [(ALT["alt_model"], ALT["alt_revision"], "clean/model", "cleanrev")]
+
+
+def test_attach_loads_the_encoders_when_the_files_are_still_missing(monkeypatch, fake_model_checker):
+    """Both sets of vectors can come from the embedding cache without loading a model; then attach()
+    loads the two encoders (which downloads their files) and checks again."""
+    loaded = []
+
+    def fake(*args):
+        fake_model_checker.calls.append(args)
+        if len(fake_model_checker.calls) == 1:
+            raise ModelNotCachedError("not cached")
+
+    monkeypatch.setattr(PartialUpgrade, "model_checker", staticmethod(fake))
+    monkeypatch.setattr(Retriever, "encoder", property(lambda self: loaded.append(self.model) or self._encoder))
+    attached(monkeypatch, HashEncoder(), revision="cleanrev")
+    assert len(fake_model_checker.calls) == 2
+    assert loaded[-2:] == [ALT["alt_model"], "clean/model"]  # the last two loads, after encoding
+
+
+def test_attach_raises_a_real_rejection(monkeypatch, fake_model_checker):
+    fake_model_checker.error = ValueError("gives 768-dim vectors")
+    with pytest.raises(ValueError, match="768-dim"):
+        attached(monkeypatch, HashEncoder())

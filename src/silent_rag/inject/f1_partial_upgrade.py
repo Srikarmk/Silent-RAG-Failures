@@ -12,7 +12,7 @@ import dataclasses
 import numpy as np
 
 from silent_rag.inject.base import Injector, register
-from silent_rag.inject.model_check import check_replacement_model
+from silent_rag.inject.model_check import ModelNotCachedError, check_replacement_model
 from silent_rag.pipeline import Retriever, is_commit_hash
 from silent_rag.types import RetrievalState
 
@@ -64,8 +64,23 @@ class PartialUpgrade(Injector):
     @classmethod
     def check_config(cls, params: dict, run_cfg: dict) -> None:
         check_alt_model(params, run_cfg, "F1")
-        # last, after the checks that need no files: Normalize, dimension and prefixes from the local cache
-        cls.model_checker(params["alt_model"], params["alt_revision"], run_cfg["model"], run_cfg["revision"])
+        # last, after the checks that need no files: Normalize, dimension and prefixes from the local cache.
+        # On a fresh machine the files aren't there yet; attach() runs the same check once the models load.
+        try:
+            cls.model_checker(params["alt_model"], params["alt_revision"], run_cfg["model"], run_cfg["revision"])
+        except ModelNotCachedError:
+            pass
+
+    def check_models(self, retriever, alt) -> None:
+        """check_config's replacement-model check, run again in attach() where the files can be
+        fetched: if they're still missing (both sets of vectors came from the embedding cache),
+        loading the two encoders downloads them."""
+        args = (self.alt_model, self.alt_revision, retriever.model, retriever.revision)
+        try:
+            self.model_checker(*args)
+        except ModelNotCachedError:
+            alt.encoder, retriever.encoder
+            self.model_checker(*args)
 
     def build_replacement_model_retriever(self, baseline_retriever, query_prefix: str | None = None):
         """A retriever for the replacement model with the baseline retriever's settings.
@@ -82,6 +97,7 @@ class PartialUpgrade(Injector):
     def attach(self, retriever, state: RetrievalState) -> None:
         alt = self.build_replacement_model_retriever(retriever)
         vecs, _ = alt.embed_texts("f1_alt", state.doc_ids, state.doc_texts)
+        self.check_models(retriever, alt)
         if vecs.shape[1] != state.doc_embeddings.shape[1]:
             raise ValueError(
                 f"{self.alt_model} gives {vecs.shape[1]}-dim vectors but the index is "

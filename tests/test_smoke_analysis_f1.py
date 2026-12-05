@@ -37,8 +37,9 @@ def skip_unless_cached(run_config):
     retriever_cfg = run_config.get("retriever") or {}
     models = [(run_config["model"], retriever_cfg.get("revision"))]
     for label, (name, _, params) in runner.failure_params(run_config["failures"]).items():
-        try:
-            INJECTORS[name].check_config(dict(params), {"model": run_config["model"], "revision": retriever_cfg.get("revision")})
+        try:  # the check itself: check_config leaves a not-cached model to attach()
+            INJECTORS[name].model_checker(params["alt_model"], params["alt_revision"],
+                                          run_config["model"], retriever_cfg.get("revision"))
         except ModelNotCachedError as e:
             pytest.skip(f"{label}: {e}")
         models.append((params["alt_model"], params["alt_revision"]))
@@ -49,6 +50,7 @@ def skip_unless_cached(run_config):
 
 
 @pytest.mark.slow
+@pytest.mark.real_model_check
 def test_smoke_run_and_analysis_meet_the_pass_criteria(tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline, "CACHE_DIR", REAL_CACHE)
     run_config = abr.load_yaml(SMOKE)
@@ -107,6 +109,7 @@ def test_smoke_run_and_analysis_meet_the_pass_criteria(tmp_path, monkeypatch):
 
 
 @pytest.mark.slow
+@pytest.mark.real_model_check
 def test_smoke_analysis_twice_gives_identical_tables_and_manifests(tmp_path, monkeypatch):
     """Determinism (spec 5.11, step 18d): run() once on the smoke config, then the entry point twice
     on its results into out_a/ and out_b/. Every table must be byte-identical, and the manifests equal
