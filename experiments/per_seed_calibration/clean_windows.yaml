@@ -1,0 +1,22 @@
+# #96: more clean windows per seed than the full dev run (#79) has, for burn-in calibration.
+# NFCorpus, the 11 score detectors, seeds 0-9, 60 trials. Windows depend only on (seed, trial),
+# so trials 0-19 are dev_full's clean windows and 20-59 are new. The topic shift is here only
+# because the runner needs a failure; the analysis reads its controls and F1 from dev_full.
+# See experiments/per_seed_calibration/README.md.
+datasets: [nfcorpus]
+model: sentence-transformers/multi-qa-MiniLM-L6-cos-v1
+retriever:
+  revision: b207367332321f8e44f96e224ef15bc607f4dbf0
+  max_seq_length: 256  # title + text truncated at 256 tokens, no chunking (#5)
+failures:
+  H_query_topic_shift:
+    injector: H_query_topic_shift
+    severities: [0.5]
+    n_topics: 5
+    topic: 0
+detectors: [ks_top1, ks_gap, ks_mean10, ks_std10, psi_top1, psi_gap, psi_mean10, psi_std10,
+            qpp_max, qpp_nqc, qpp_gap]
+window_size: 100
+min_drop: 0.02
+trials: 60
+seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
