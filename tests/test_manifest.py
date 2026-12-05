@@ -17,7 +17,7 @@ def outputs_and_inputs(tmp_path):
     (out / "table.parquet").write_bytes(b"table bytes")
     (out / "sub" / "other.parquet").write_bytes(b"other")
     config = tmp_path / "run.yaml"
-    config.write_text("model: m\n")
+    config.write_bytes(b"model: m\n")  # bytes, so Windows does not write CRLF
     return out, {"run_config": config}
 
 

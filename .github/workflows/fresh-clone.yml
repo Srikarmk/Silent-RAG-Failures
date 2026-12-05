@@ -1,0 +1,42 @@
+name: fresh-clone
+
+# #34: the README's "Running it" commands, as written, on machines we didn't develop on.
+# No caches (pip, Hugging Face, embeddings), so every run starts the way a new user's does:
+# a plain `pip install -e ".[dev]"`, which on Linux pulls the default (CUDA) torch build.
+# Run it by hand from the Actions tab; it also runs on a pull request that changes it.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: [.github/workflows/fresh-clone.yml]
+
+jobs:
+  readme:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, python: "3.10"}   # the oldest version the README supports
+          - {os: macos-latest, python: "3.14"}
+          - {os: windows-latest, python: "3.12"}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -e ".[dev]"
+      - run: pytest
+      - run: python -m silent_rag.run --list
+      - run: python -m silent_rag.run --config configs/smoke.yaml
+      - run: python -m silent_rag.eval.report results/smoke.parquet --out results/smoke.md
+      - name: Summary
+        shell: bash
+        run: |
+          {
+            echo "### ${{ matrix.os }}, Python ${{ matrix.python }}"
+            python -c "import platform, sys; print(platform.platform(), sys.version.split()[0])"
+            python -c "import pandas as pd; d = pd.read_parquet('results/smoke.parquet'); d = d[d.failure.str.startswith('F1')]; print(f'F1 all-MiniLM at 0.9: mean nDCG@10 drop {d.ndcg_drop.mean():.3f} (0.061 on our machines)')"
+            echo
+            cat results/smoke.md
+          } | tee -a "$GITHUB_STEP_SUMMARY"

@@ -11,6 +11,7 @@ from silent_rag import run as runner
 from silent_rag.inject.base import REGISTRY, Injector
 from silent_rag.inject.controls import QueryTopicShift
 from silent_rag.pipeline import Retriever
+from silent_rag.types import Dataset
 from silent_rag.run import load_plugins
 from test_inject_f1 import CLEAN
 from test_pipeline import HashEncoder, toy_dataset
@@ -154,9 +155,21 @@ def test_topic_shift_grows_a_superset_with_severity_and_follows_the_seed():
     assert len(moved(0.9, 0)) > len(moved(0.2, 0))
 
 
+def topical_dataset(n=60):
+    """Questions on two topics, one shared word each, so the clustering has a real topic to find.
+    toy_dataset's questions are all unique words: which cluster counts as a topic there depends
+    on the scikit-learn version, and whether the classifier sees the shift is luck."""
+    words = ["apple", "kiwi"]
+    corpus = {f"d{i}": f"{words[i % 2]} word{i} filler" for i in range(n)}
+    queries = {f"q{i}": f"{words[i % 2]} word{i}" for i in range(n)}
+    return Dataset("nfcorpus", corpus, queries, {f"q{i}": {f"d{i}": 1} for i in range(n)})
+
+
 def test_topic_shift_runs_through_the_runner_with_no_drop_and_moves_the_query_classifier():
-    df = run({"shift": {"injector": "H_query_topic_shift", "severities": [0.9], "n_topics": 3}},
-             detectors=["ks_top1", "domain_classifier_query"], window_size=10, trials=3)
+    cfg = {"datasets": ["nfcorpus"], "window_size": 10, "trials": 3,
+           "failures": {"shift": {"injector": "H_query_topic_shift", "severities": [0.9], "n_topics": 2}},
+           "detectors": ["ks_top1", "domain_classifier_query"]}
+    df = runner.run(cfg, loader=lambda name: topical_dataset(), make_retriever=fake_retriever)
     shifted = df[df.failure == "shift"]
     assert (shifted.ndcg_drop == 0).all() and not shifted.expected_harmful.any()
     q = df[df.detector == "domain_classifier_query"]

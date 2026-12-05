@@ -1,3 +1,4 @@
+import re
 import subprocess
 import sys
 
@@ -130,7 +131,7 @@ def test_check_figure_names_lists_every_unknown_name():
 
 def test_repeated_yaml_keys_are_refused(tmp_path):
     path = write_yaml(tmp_path, "fonts: {title: 1}\nfonts: {tick: 2}")
-    with pytest.raises(ValueError, match=rf"{path}: line 2: repeated keys \['fonts'\]"):
+    with pytest.raises(ValueError, match=re.escape(f"{path}: line 2: repeated keys ['fonts']")):
         PlotStyle.from_yaml(path)
 
 
