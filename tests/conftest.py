@@ -15,5 +15,8 @@ def offline_model_check(request, monkeypatch):
     Tests use fake models, so it's a no-op unless a test is marked real_model_check."""
     if request.node.get_closest_marker("real_model_check"):
         return
-    from silent_rag.inject.f1_partial_upgrade import PartialUpgrade
+    try:
+        from silent_rag.inject.f1_partial_upgrade import PartialUpgrade
+    except ImportError:  # a plain install (the monitor job) has no bench extra, so no F1 to patch
+        return
     monkeypatch.setattr(PartialUpgrade, "model_checker", staticmethod(lambda *args: None))
