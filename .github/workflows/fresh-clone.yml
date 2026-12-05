@@ -36,7 +36,7 @@ jobs:
           {
             echo "### ${{ matrix.os }}, Python ${{ matrix.python }}"
             python -c "import platform, sys; print(platform.platform(), sys.version.split()[0])"
-            python -c "import pandas as pd; d = pd.read_parquet('results/smoke.parquet'); print(f'F1 all-MiniLM at 0.9: mean nDCG@10 drop {d.ndcg_drop.mean():.3f} (0.061 on our machines)')"
+            python -c "import pandas as pd; d = pd.read_parquet('results/smoke.parquet'); d = d[d.failure.str.startswith('F1')]; print(f'F1 all-MiniLM at 0.9: mean nDCG@10 drop {d.ndcg_drop.mean():.3f} (0.061 on our machines)')"
             echo
             cat results/smoke.md
           } | tee -a "$GITHUB_STEP_SUMMARY"
