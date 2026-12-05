@@ -84,7 +84,7 @@ What the table says:
 - On F1, the top-score and top-10-mean features reach AUROC 0.67–0.74 (*dev*) and 0.59–0.67 held out.
 - On F5 every feature is near perfect held out: 0.97–1.00 for the top score and top-10 mean, 0.89–1.00 for the gap and spread, because unnormalized vectors change the shape of the score distribution.
 - The gap and spread features stay near or below chance on F1 (0.30–0.54 held out).
-- Features that ignore the score scale (the top score minus the top-10 mean, and the gap or that margin divided by the spread) stop the false alarms on a full model switch (2–8%, *dev*), but lose F1 too (0.46–0.61, *dev*, #94). What a score check sees of a partial upgrade is the change of scale itself, so no score feature can tell it apart from a finished upgrade.
+- Features that ignore both the level and the spread of the scores (the gap, or the top score minus the top-10 mean, divided by the spread) stop the false alarms on a full model switch (2–8%, *dev*), but lose F1 too (0.46–0.61, *dev*, #94). Removing the level alone isn't enough: the top score minus the top-10 mean still alarms on every switch to bge-small. What a score check sees of a partial upgrade is the change of scale itself, so no score feature can tell it apart from a finished upgrade.
 
 **QPP** (#22). `qpp_max` (the drop in the mean top-1 score) is the best cheap detector of F1 (0.85 *dev*, 0.92–0.96 held out) and of F3 (0.90 *dev*). `qpp_nqc` and `qpp_gap` are weaker on F1: 0.52–0.76 held out. All three are one-sided: they alarm only when retrieval looks less confident, so all three are backwards on F5 (0.04–0.15 held out), which raises scores. Pair them with a two-sided KS test.
 
@@ -97,8 +97,8 @@ What the table says:
 **LLM judge** (#26). A local model judges whether each of the top 5 documents answers the question, for 100 questions per window. It separates F1 from clean windows at AUROC 0.90–1.00 (*dev*). At 0.63 s per pair, uncached, a window takes about 5 minutes, which is why we use it only as a second stage (see "Combining checks").
 
 **The PSI > 0.25 rule** (#31, #99). With windows of 100 queries it is both too jumpy and too slow.
-- **Too jumpy:** for two samples of 100 drawn from the same distribution, PSI exceeds 0.25 in 22% of pairs, and 22–32% of our clean windows crossed it (*dev*). Harmless changes cross it more often: 53–77% of windows when traffic shifts toward one topic.
-- **Too slow:** the median window only passes 0.25 once the nDCG@10 drop reaches 0.04–0.07, when most windows are already harmful. The gap and spread features barely move with F1, and off-topic documents (F2) don't move any feature.
+- **Too jumpy:** for two samples of 100 drawn from the same distribution, PSI exceeds 0.25 in 22% of pairs, and 22–32% of our clean windows crossed it (*dev*). Harmless changes cross it more often: 53–77% of windows when half the traffic shifts toward one topic.
+- **Too slow:** the median window only passes 0.25 once the nDCG@10 drop reaches 0.04–0.07, when most windows are already harmful. The gap and spread features don't cross it until nearly the whole index is replaced, and off-topic documents (F2) don't move any feature.
 - A threshold set from clean windows at the same window size sits at 0.35–0.40 here (#23). Use one like that, on the top score or the top-10 mean, and read an alarm as "the scores changed".
 
 ## Embedding detectors, ground truth, baseline
