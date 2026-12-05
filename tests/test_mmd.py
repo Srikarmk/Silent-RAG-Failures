@@ -55,6 +55,7 @@ def test_retrieved_docs_row_is_mean_of_stored_vectors_and_sees_doc_shift():
     detector.fit(observation(queries, docs, hits))
     assert detector.score(observation(queries, docs + 1.5, hits)) > 0.1
 
+
 def test_permutation_p_small_for_shift_not_for_no_shift():
     x, y = samples(shift=1.0, n=60, dim=8)
     _, same = samples(n=60, dim=8, seed=5)
@@ -81,4 +82,6 @@ def test_one_window_scores_fast():
         start = time.perf_counter()
         detector.score(window)
         times.append(time.perf_counter() - start)
-    assert np.median(times) < 0.1
+    # ~10 ms on a laptop; the bound only catches a pathological slowdown, so a slow or
+    # busy CI runner doesn't fail it (a tight timing bound flaked in #106)
+    assert np.median(times) < 1.0
