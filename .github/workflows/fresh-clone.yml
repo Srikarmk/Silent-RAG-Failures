@@ -39,4 +39,4 @@ jobs:
             python -c "import pandas as pd; d = pd.read_parquet('results/smoke.parquet'); print(f'F1 all-MiniLM at 0.9: mean nDCG@10 drop {d.ndcg_drop.mean():.3f} (0.061 on our machines)')"
             echo
             cat results/smoke.md
-          } >> "$GITHUB_STEP_SUMMARY"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
