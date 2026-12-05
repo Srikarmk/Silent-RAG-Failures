@@ -8,6 +8,7 @@ from silent_rag.detect.base import REGISTRY as DETECTORS
 from silent_rag.detect.base import Detector
 from silent_rag.inject.base import REGISTRY as INJECTORS
 from silent_rag.inject.base import Injector
+from silent_rag.inject.model_check import ModelNotCachedError
 
 CONFIGS = sorted((Path(__file__).parents[1] / "configs").glob("*.yaml"))
 
@@ -26,11 +27,24 @@ def test_configs_are_valid(path):
     assert cfg["window_size"] > 0 and cfg["trials"] > 0
 
 
+@pytest.mark.real_model_check
 @pytest.mark.parametrize("path", CONFIGS, ids=lambda p: p.name)
 def test_configs_pass_injector_checks(path):
-    """The real configs get past every injector's check_config, with the run_cfg run() builds."""
+    """The real configs get past every injector's check_config, with the run_cfg run() builds.
+    Skipped when a model file the check reads is not in the local Hugging Face cache (e.g. CI);
+    any other rejection fails."""
     cfg, failures = load(path)
-    runner.check_injectors(failures, runner.injector_run_cfg(runner.default_retriever(cfg)))
+    run_cfg = runner.injector_run_cfg(runner.default_retriever(cfg))
+    # check_injectors turns every ValueError into SystemExit, so look for the not-cached case first
+    for label, (name, _, params) in failures.items():
+        checker = getattr(INJECTORS[name], "model_checker", None)
+        if checker is None:
+            continue
+        try:  # check_config leaves a not-cached model to attach(), so call the check itself here
+            checker(params["alt_model"], params["alt_revision"], run_cfg["model"], run_cfg["revision"])
+        except ModelNotCachedError as e:
+            pytest.skip(f"{label}: {e}")
+    runner.check_injectors(failures, run_cfg)
 
 
 def test_dev_and_final_run_the_same_f1():

@@ -34,3 +34,10 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.pytest.ini_options]
+markers = [
+    "slow: real models end to end, minutes; excluded by default, run with pytest -m slow",
+    "real_model_check: use F1's real replacement-model check (reads the local Hugging Face cache)",
+]
+addopts = "-m 'not slow'"
