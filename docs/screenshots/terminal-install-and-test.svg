@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="738" height="165" viewBox="0 0 738 165" role="img" aria-label="Fresh clone: install and test suite">
+<rect width="738" height="165" rx="8" fill="#0b0e14"/>
+<path d="M0 8a8 8 0 0 1 8-8h722a8 8 0 0 1 8 8v26H0z" fill="#121722"/>
+<circle cx="18" cy="17.0" r="5.5" fill="#ef7676"/>
+<circle cx="36" cy="17.0" r="5.5" fill="#e3b25a"/>
+<circle cx="54" cy="17.0" r="5.5" fill="#56c596"/>
+<text x="369.0" y="21.5" text-anchor="middle" fill="#8a93a3" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12">Fresh clone: install and test suite</text>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" xml:space="preserve">
+<text x="20" y="65"><tspan fill="#6ea8fe">$ </tspan><tspan fill="#e6e9ef">git clone https://github.com/Srikarmk/Silent-RAG-Failures.git &amp;&amp; cd Silent-RAG-Failures</tspan></text>
+<text x="20" y="84"><tspan fill="#6ea8fe">$ </tspan><tspan fill="#e6e9ef">python -m venv .venv &amp;&amp; source .venv/bin/activate</tspan></text>
+<text x="20" y="103"><tspan fill="#6ea8fe">$ </tspan><tspan fill="#e6e9ef">pip install -e &quot;.[dev]&quot;</tspan></text>
+<text x="20" y="122"><tspan fill="#6ea8fe">$ </tspan><tspan fill="#e6e9ef">pytest -q</tspan></text>
+<text x="20" y="141" fill="#e6e9ef">953 passed, 11 skipped, 2 deselected, 2 warnings in 33.01s</text>
+</g>
+</svg>

@@ -45,9 +45,9 @@ AUROC of harmful windows against clean and harmless-control windows, at `min_dro
 
 | Check | F1 partial upgrade | F2 off-topic docs (*dev*) | F3 chunking (*dev, MLDR*) | F5 missing normalization | Alarms on a full model switch |
 |---|---|---|---|---|---|
-| `qpp_max` | **0.92–0.96** | 0.44 | **0.90** | 0.10–0.14 (backwards) | 0% / 13–23% |
+| `qpp_max` | **0.92–0.96** | 0.44 | **0.90** | 0.10–0.14 (backwards) | 0% / 13–24% |
 | `ks_top1` | 0.61–0.65 | 0.32 | **0.86** | **1.00** | 100% / 9–30% |
-| `psi_mean10` | 0.62–0.65 | 0.35 | 0.73 | **0.97** | 100% / 27–28% |
+| `psi_mean10` | 0.62–0.65 | 0.35 | 0.73 | **0.97** | 100% / 27–29% |
 | `combined_scores` | **0.85–0.93** | missed | not run | 0.15–0.16 (backwards) | 0% / 23–33% |
 | `canary` | **0.83–0.90** | caught* | not run | **0.88–0.93** | 100% / 100% |
 | `re_embed` | **0.83–0.89** | 0.22 | 0.50 | 0.29 | 100% / 100% |
