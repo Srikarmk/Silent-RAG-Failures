@@ -2,34 +2,31 @@
 
 A practical guide for teams running RAG: what to watch, which check catches which failure, where to set the alarm, and what each check costs. Short on purpose.
 
-> **Draft (#32).** Each section has an owner, following the split in #32. Numbers marked *dev* are from NFCorpus (or MLDR for F3); the rest are held-out results on SciFact and FiQA from the final run (#29).
+> Numbers marked *dev* are from NFCorpus (or MLDR for F3). The rest are held-out results on SciFact and FiQA from the final run (#29). Work done after the freeze is dev only and says so.
 
 ## In short
-
-*Draft (Srikar), edit freely.*
 
 - **Watch the top retrieval score (`qpp_max`) all the time.** It is free, and on the held-out sets it caught a half-finished embedding upgrade with an AUROC of 0.92–0.96.
 - **Pair it with a KS or PSI test on the same scores.** `qpp_max` only alarms when scores fall. The KS test caught every harmful window of an index built partly without normalization, which `qpp_max` ranked backwards.
 - **Run the re-embedding check after every re-indexing job, not continuously.** It catches a stalled upgrade from 10% of the index, but it fires on every model change, good or bad.
 - **Treat any drift alarm as "something changed",** and confirm it with a relevance check before acting.
-- **Calibrate thresholds on several normal periods,** and refit them after any intended change to the model or the index.
-- **Validate content before it enters the index.** No score-based check saw off-topic documents.
+- **Calibrate thresholds on several normal periods, then shift them to each deployment's own level** with 10 clean windows after it goes live (see "Setting the alarm threshold"). Refit after any intended change to the model or the index.
+- **Validate content before it enters the index, and delete old versions when you update a document.** No score-based check saw off-topic documents. Stale copies left beside their updates did real damage, and only the score-gap checks saw them.
 
 **Limitations.** Read every number in this guide with these in mind:
 - **Three small public datasets.** We tuned on NFCorpus and tested on SciFact and FiQA: 3.6k to 57k documents, all English, all short (abstracts and forum posts; F3 used MLDR). A production index can behave differently.
 - **Injected failures, not real incidents.** We simulated each failure at fixed severities. Real ones can be messier or combine.
 - **One setup.** One retriever model, windows of 100 queries, top 10 results. Thresholds and raw scores don't carry over to another model, index or window size, so each team has to calibrate on its own traffic.
 - **False alarms are real and uneven.** Thresholds set for 5% false alarms on other seeds gave 5–10% on average on NFCorpus, but `qpp_max` gave 25% on SciFact, up to 75% on an unlucky seed, and every check alarmed on some harmless changes.
-- **Gaps.** Questions outside the corpus (F4) weren't tested, and no cheap check catches off-topic documents (F2).
+- **Gaps.** Questions outside the corpus (F4) weren't tested, no cheap check catches off-topic documents (F2), and stale copies (F2) were only tested on NFCorpus with synthetic edits.
 
 ## The failures, and the changes that aren't failures
 
-*Draft (Srikar) for Shane's section, edit or replace freely.*
-
 Each failure is an operational accident, not an attack, and we set its severity as the share of the index (or traffic) it affects. Damage is the drop in nDCG@10 from the clean system on the same queries: NFCorpus (*dev*), then SciFact / FiQA (held out, #29).
 
-- **F1, partial embedding-model upgrade.** A job re-embeds the documents with a newer model and stops partway, so part of the index no longer matches the model that encodes questions. With half the index on bge-small the drop is 0.080 (*dev*), then 0.225 / 0.137. On NFCorpus that means 1 in 5 queries that had a relevant document in their top 3 lose it. A similar replacement model (all-MiniLM) hurts less: 0.043, then 0.180 / 0.079.
+- **F1, partial embedding-model upgrade.** A job re-embeds the documents with a newer model and stops partway, so part of the index no longer matches the model that encodes questions. With half the index on bge-small the drop is 0.080 (*dev*), then 0.225 / 0.137. On NFCorpus that means 1 in 5 queries that had a relevant document in their top 3 lose it. A similar replacement model (all-MiniLM) hurts less: 0.043, then 0.180 / 0.079. A stalled upgrade is worse than a finished one: at 90% of the index the drop is larger than at 100% for every replacement model (*dev*, #71). The rows left on the old model score higher against the questions, relevant or not, so they fill the top 10. With 90% of the index replaced by bge-small, only 12% of what a question retrieves comes from the replaced rows. A question whose relevant documents were all replaced loses 0.22, while one whose relevant documents all stayed gains 0.11, because its competitors moved out of the way. A window average nets those out.
 - **F2, off-topic documents added.** Unrelated passages (ArguAna) get loaded into the collection. They rarely reach the top 10. Adding 90% of the corpus cost 0.016 on NFCorpus (*dev*), and the 5–15% we could add on the held-out sets did no measurable harm.
+- **F2, stale copies left in the index** (*dev*, after the freeze, #11). A document is updated but the old version is never removed, so the index holds two near copies. We made each stale copy from a relevant document by moving its years back five, doubling its other numbers and swapping direction words (increased/decreased). The model can't tell the copies apart: the stale one ranks above the current one about half the time. A stale copy for 30% of the relevant documents cost 0.037 nDCG@10, and every window was harmful; a copy for all of them cost 0.098. The score gap between the first and second result catches it best (`qpp_gap` AUROC 0.92, `ks_gap` 0.87), because a near copy of the top document closes that gap. `qpp_max` reaches 0.63, and `re_embed` sees nothing, because every row is correct for its text. Real stale versions differ more from their updates than these copies do, so treat the gap AUROCs as an upper end.
 - **F3, chunking change.** Long documents get re-indexed as chunks, each document scored by its best chunk. On MLDR's long articles it cost 0.04, 0.12, 0.20 and 0.32 at 10, 30, 50 and 90% (*dev*). On NFCorpus's short abstracts, re-chunking moved nDCG@10 by at most 0.01.
 - **F4, questions outside the corpus.** Not tested, because there is no ground truth for them (see "What we didn't test").
 - **F5, configuration mismatch.** New documents arrive through a second pipeline that skips the model's normalization step. Their vectors are longer, so they outrank everything. It did the most damage at the smallest dose: with 10% of documents affected, 0.200 (*dev*), then 0.450 / 0.317. The damage shrinks as more documents are affected, because unnormalized vectors start competing with each other. The question-side variant, CLS pooling instead of mean pooling, cost only 0.025 (*dev*).
@@ -43,8 +40,6 @@ Each failure is an operational accident, not an attack, and we set its severity 
 A monitor that fires on these pages someone after a planned upgrade that made search better. Teams learn to ignore it, and then it misses the real failure. Every alarm on them counts as a false alarm in this guide.
 
 ## Which check catches which failure
-
-*Draft (Srikar), edit freely.*
 
 AUROC of harmful windows against clean and harmless-control windows, at `min_drop` 0.02. F1 and F5 are the held-out range over SciFact and FiQA (#29). F2 and F3 are dev only: F2 did no measurable harm on the held-out sets, and F3 runs on MLDR. The last column is the share of full-model-switch windows that alarm (switch to bge-small / to all-MiniLM, held out). Both switches improve retrieval, so every one of those alarms is false.
 
@@ -74,7 +69,7 @@ So the score checks catch a stalled upgrade reliably once half the index is affe
 What the table says:
 - No single check covers every failure. `qpp_max` and a KS test together catch F1, F3 and F5.
 - The checks that compare vectors or results (`re_embed`, `canary`, the classifiers) alarm on every model change, so they confirm a migration and shouldn't page anyone on their own.
-- Nothing cheap catches F2, and on the held-out sets F2 did no measurable harm at the severities we could test.
+- Nothing cheap catches off-topic documents (F2), and on the held-out sets they did no measurable harm at the severities we could test. Stale copies of documents are the exception: the gap checks catch them (*dev*, #11).
 
 ## Score detectors, QPP, canaries, LLM judge, and the PSI rule
 
@@ -170,11 +165,41 @@ A higher threshold can also make AUROC look better by excluding harder cases. We
 
 Finally, our 100-query window detected a drop of around 0.06 in 80% of trials under the 25% churn setup (#50). This is specific to that experiment, but it shows why detecting smaller drops remains difficult.
 
-Interpreting severity and earliness (#16)
+**Interpreting severity and earliness** (#16)
 
-Higher severity does not always mean greater retrieval damage. One F1 MiniLM-L6 severity step remains inconclusive (#93), and F5 index normalization shows a nonmonotonic damage pattern (#101).
+Higher severity does not always mean greater retrieval damage. Three cases on NFCorpus:
+
+- **F1 with MiniLM-L6, 70% to 90%** (#93). The drop grows by 0.0018 on average, and 8 of 10 seeds increase. The 95% t interval, [−0.00006, 0.0037], crosses zero; the bootstrap interval, [0.0003, 0.0033], doesn't. We call this step inconclusive. Seeds 7 and 9 decrease (seed 9 by 0.0038), and nothing points to an injector bug.
+- **F1 at 100%** (#71). Every replacement model does less damage at 100% than at 90% (see F1 above).
+- **F5 index normalization** (#101). Damage is largest at 10% and shrinks as more documents lose their normalization.
 
 For nonmonotonic failures, detection rates should be reported at individual severity levels rather than relying on earliness alone.
+
+## Setting the alarm threshold
+
+*Dev only, after the freeze (#91, #96, #110).*
+
+A threshold set on other deployments' clean windows averages about 5% false alarms, but it reaches 45–80% on the worst deployment for some checks. Each deployment fits its checks on its own reference window, and an unlucky reference moves every score. The held-out run saw the same thing: `qpp_max` gave up to 75% on one SciFact seed.
+
+**Shift the pooled threshold to each deployment's level.** After fitting the reference, score 10 more clean windows. Set the threshold to their median plus the pooled 95th-percentile distance from the median. On NFCorpus (10 seeds as deployments, 40 held-back clean windows each):
+
+| Check | Worst deployment, clean: pooled → shifted | Mean, clean | F1 caught | Harmless changes |
+|---|---|---|---|---|
+| `qpp_gap` | 80% → 18% | 10% → 7% | 25% → 26% | 36% → 37% |
+| `ks_gap` | 53% → 20% | 7% → 5% | 27% → 27% | 33% → 34% |
+| `qpp_nqc` | 45% → 20% | 8% → 6% | 39% → 47% | 45% → 54% |
+| `ks_top1` | 23% → 13% | 5% → 5% | 71% → 76% | 47% → 51% |
+| `psi_mean10` | 20% → 10% | 5% → 5% | 66% → 69% | 42% → 43% |
+| `qpp_max` | 23% → 20% | 6% → 6% | 75% → 86% | 22% → 28% |
+
+- The worst deployment improves for 10 of the 11 score checks, the average stays near 5%, and F1 detection rises by 0 to 11 points. Alarms on harmless changes rise by 0 to 9 points.
+- 10 and 20 windows give nearly the same result. 5 is noticeably worse.
+- 10 windows are too few to set a threshold from scratch: a burn-in quantile alone gave up to 15% false alarms on average.
+- **The burn-in must be clean.** A failure already under way during those 10 windows raises the deployment's level and hides itself. Run the burn-in right after a verified deploy, and confirm it with a relevance check.
+
+**Fit the reference on at least 200 questions** (#96). We fit every check on 100. On NFCorpus's train split (20 seeds as deployments, 40 clean windows each), doubling the reference cut the worst deployment's false alarms under the pooled threshold from 52% to 25% for `qpp_max` and from 60% to 12% for `psi_mean10`, with the average still at 5%. It also raised F1 detection: `qpp_max` from 50% to 62%, `psi_mean10` from 24% to 43%, `ks_top1` from 32% to 47%. Going to 400 helped less. It costs 100 more questions before monitoring starts.
+
+Do both. With the burn-in shift on top, the QPP checks no longer depend on the reference size (`qpp_max` catches 75% of F1 at 100, 200 or 400), but the KS and PSI checks still catch 13–14 points more F1 with a 200-question reference. Even a perfect threshold shows about 12.5% false alarms on the worst of 20 deployments over 40 windows, by chance alone, so worst-deployment rates near 15–20% are as low as this setup can measure.
 
 ## The re-embedding check
 
@@ -264,15 +289,13 @@ python -m silent_rag.run --merge results/parts/final-s*.parquet --out results/fi
 
 ## What we didn't test
 
-*Draft (Srikar), edit freely.*
-
 - **Questions outside the corpus (F4, #13).** They have no relevance labels, so there is no ground truth for the damage. Out of scope.
-- **Real outdated documents.** F2 uses unrelated ArguAna passages. We didn't build HoH's real outdated-versus-updated pairs (#11). On FiQA, ArguAna's size caps F2 at 15% of the corpus, and at that level it did no measurable harm.
+- **Real outdated documents.** The stale copies (#11) are made by fixed edits, not real document versions. HoH's real outdated-versus-updated pairs belong to its own Wikipedia questions, so they can't be added to our datasets. Stale copies were tested on NFCorpus only. On FiQA, ArguAna's size caps the off-topic F2 at 15% of the corpus, and at that level it did no measurable harm.
 - **One embedding model, one window size.** Every result uses multi-qa-MiniLM-L6 and 100-query windows. The held-out run has 3 seeds per dataset, so its per-seed false-alarm ranges are coarse.
-- **Calibrating each deployment on its own clean windows (#96).** A threshold pooled over seeds gives about 5% false alarms on average but up to 75% on a seed with an unlucky reference window (#91). A burn-in period on each deployment's first clean windows, or a larger reference window, might narrow that. We didn't test either.
+- **Per-deployment calibration on held-out data.** The burn-in shift and the 200-question reference (#96, #110) were tested on NFCorpus only, after the freeze.
 - **The LLM judge and two-stage monitoring on held-out data.** Each flagged window needs 500 uncached judge calls, so these are NFCorpus-only.
 - **Questions encoded with CLS pooling.** This F5 variant did 0.025 damage on NFCorpus, below what a 100-query window detects, so it wasn't in the held-out run.
-- **Maximum mean discrepancy** (#20, #97). Not merged in time for the frozen run.
+- **Maximum mean discrepancy** (#20, #97). Merged after the freeze, so it isn't in the held-out run or the tables here.
 - **Repeated questions in traffic.** These break the permutation tests' assumptions, and no threshold here was calibrated for them.
 - **Approximate search and live traffic.** Search is exact FAISS, so any change in quality comes from the injected failure. Windows are sampled from a fixed test set, not from traffic that drifts over time.
-- **An agent's search count as a signal (#35).** On NFCorpus an agentic retriever searched slightly more under F1 (+0.11 searches per question) and slightly less after a helpful swap. That effect is too small to compete with the free score checks, and it wasn't run held out.
+- **An agent's search count as a signal (#35).** On NFCorpus an agent allowed up to 3 searches searched more under F1 (+0.13 searches per question with bge-small, 95% CI [+0.07, +0.19]), less after a swap that helped (−0.10), and no differently on a topic shift. That effect is too small to compete with the free score checks, and it wasn't run held out.
