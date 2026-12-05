@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1013" height="526" viewBox="0 0 1013 526" role="img" aria-label="Smoke run and report">
+<rect width="1013" height="526" rx="8" fill="#0b0e14"/>
+<path d="M0 8a8 8 0 0 1 8-8h997a8 8 0 0 1 8 8v26H0z" fill="#121722"/>
+<circle cx="18" cy="17.0" r="5.5" fill="#ef7676"/>
+<circle cx="36" cy="17.0" r="5.5" fill="#e3b25a"/>
+<circle cx="54" cy="17.0" r="5.5" fill="#56c596"/>
+<text x="506.5" y="21.5" text-anchor="middle" fill="#8a93a3" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12">Smoke run and report</text>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" xml:space="preserve">
+<text x="20" y="65"><tspan fill="#6ea8fe">$ </tspan><tspan fill="#e6e9ef">python -m silent_rag.run --config configs/smoke.yaml</tspan></text>
+<text x="20" y="84" fill="#e6e9ef">wrote 12 rows to results/smoke.parquet</text>
+<text x="20" y="103"><tspan fill="#6ea8fe">$ </tspan><tspan fill="#e6e9ef">python -m silent_rag.eval.report results/smoke.parquet --out results/smoke.md</tspan></text>
+<text x="20" y="122" fill="#e6e9ef">wrote results/smoke.md</text>
+<text x="20" y="141"><tspan fill="#6ea8fe">$ </tspan><tspan fill="#e6e9ef">cat results/smoke.md</tspan></text>
+<text x="20" y="160" fill="#8a93a3"># Results: run 8e71198f0a89</text>
+<text x="20" y="179" fill="#e6e9ef">nfcorpus, model sentence-transformers/multi-qa-MiniLM-L6-cos-v1, window 100, seeds [0], 2 trials per condition, 3 detectors.</text>
+<text x="20" y="198" fill="#e6e9ef"></text>
+<text x="20" y="217" fill="#8a93a3">## min_drop 0.02</text>
+<text x="20" y="236" fill="#e6e9ef"></text>
+<text x="20" y="255" fill="#8a93a3">### How often each condition is harmful</text>
+<text x="20" y="274" fill="#e6e9ef"></text>
+<text x="20" y="293" fill="#e6e9ef">| failure | severity | expected_harmful | windows | mean_drop | harmful |</text>
+<text x="20" y="312" fill="#e6e9ef">|---|---|---|---|---|---|</text>
+<text x="20" y="331" fill="#e6e9ef">| F1_partial_upgrade_minilm | 0.900 | True | 2 | 0.061 | 1.000 |</text>
+<text x="20" y="350" fill="#e6e9ef">| clean | 0.000 | False | 2 | 0.000 | 0.000 |</text>
+<text x="20" y="369" fill="#e6e9ef"></text>
+<text x="20" y="388" fill="#8a93a3">### AUROC (95% seed CI)</text>
+<text x="20" y="407" fill="#e6e9ef"></text>
+<text x="20" y="426" fill="#e6e9ef">| detector | F1_partial_upgrade_minilm |</text>
+<text x="20" y="445" fill="#e6e9ef">|---|---|</text>
+<text x="20" y="464" fill="#e6e9ef">| ks_top1 | 1.00 |</text>
+<text x="20" y="483" fill="#e6e9ef">| qpp_max | 1.00 |</text>
+<text x="20" y="502" fill="#e6e9ef">| re_embed | 1.00 |</text>
+</g>
+</svg>

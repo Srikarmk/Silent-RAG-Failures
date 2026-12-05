@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="793" height="298" viewBox="0 0 793 298" role="img" aria-label="Registered failures and detectors">
+<rect width="793" height="298" rx="8" fill="#0b0e14"/>
+<path d="M0 8a8 8 0 0 1 8-8h777a8 8 0 0 1 8 8v26H0z" fill="#121722"/>
+<circle cx="18" cy="17.0" r="5.5" fill="#ef7676"/>
+<circle cx="36" cy="17.0" r="5.5" fill="#e3b25a"/>
+<circle cx="54" cy="17.0" r="5.5" fill="#56c596"/>
+<text x="396.5" y="21.5" text-anchor="middle" fill="#8a93a3" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12">Registered failures and detectors</text>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" xml:space="preserve">
+<text x="20" y="65"><tspan fill="#6ea8fe">$ </tspan><tspan fill="#e6e9ef">python -m silent_rag.run --list</tspan></text>
+<text x="20" y="84" fill="#e6e9ef">injectors: F1_partial_upgrade, F2_distractors, F2_stale_twins, F3_chunk_fallback,</text>
+<text x="20" y="103" fill="#e6e9ef">    F5_index_no_normalize, F5_query_cls_pooling, H_full_swap, H_mixed_truncation,</text>
+<text x="20" y="122" fill="#e6e9ef">    H_query_no_normalize, H_query_topic_shift</text>
+<text x="20" y="141" fill="#e6e9ef">detectors: canary, combined_scores, domain_classifier_query, domain_classifier_retrieved_docs,</text>
+<text x="20" y="160" fill="#e6e9ef">    ks_gap, ks_gap_perm, ks_gap_z, ks_gap_z_perm, ks_margin, ks_margin_perm, ks_margin_z,</text>
+<text x="20" y="179" fill="#e6e9ef">    ks_margin_z_perm, ks_mean10, ks_mean10_perm, ks_std10, ks_std10_perm, ks_top1, ks_top1_perm,</text>
+<text x="20" y="198" fill="#e6e9ef">    llm_judge, mmd_query, mmd_query_perm, mmd_retrieved_docs, mmd_retrieved_docs_perm, psi_gap,</text>
+<text x="20" y="217" fill="#e6e9ef">    psi_gap_perm, psi_gap_z, psi_gap_z_perm, psi_margin, psi_margin_perm, psi_margin_z,</text>
+<text x="20" y="236" fill="#e6e9ef">    psi_margin_z_perm, psi_mean10, psi_mean10_perm, psi_std10, psi_std10_perm, psi_top1,</text>
+<text x="20" y="255" fill="#e6e9ef">    psi_top1_perm, qpp_gap, qpp_gap_perm, qpp_max, qpp_max_perm, qpp_nqc, qpp_nqc_perm,</text>
+<text x="20" y="274" fill="#e6e9ef">    re_embed, two_stage</text>
+</g>
+</svg>

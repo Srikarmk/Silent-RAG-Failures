@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="911" height="811" viewBox="0 0 911 811" role="img" aria-label="silent-rag-monitor demo">
+<rect width="911" height="811" rx="8" fill="#0b0e14"/>
+<path d="M0 8a8 8 0 0 1 8-8h895a8 8 0 0 1 8 8v26H0z" fill="#121722"/>
+<circle cx="18" cy="17.0" r="5.5" fill="#ef7676"/>
+<circle cx="36" cy="17.0" r="5.5" fill="#e3b25a"/>
+<circle cx="54" cy="17.0" r="5.5" fill="#56c596"/>
+<text x="455.5" y="21.5" text-anchor="middle" fill="#8a93a3" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12">silent-rag-monitor demo</text>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" xml:space="preserve">
+<text x="20" y="65"><tspan fill="#6ea8fe">$ </tspan><tspan fill="#e6e9ef">silent-rag-monitor demo</tspan></text>
+<text x="20" y="84" fill="#e6e9ef">loading NFCorpus (training queries) and embedding the corpus; cached after the first run</text>
+<text x="20" y="103" fill="#e6e9ef"></text>
+<text x="20" y="122" fill="#e6e9ef">preparing: partial upgrade, 50% of the index (F1)</text>
+<text x="20" y="141" fill="#e6e9ef">preparing: 10% of docs indexed without normalization (F5)</text>
+<text x="20" y="160" fill="#e6e9ef">preparing: full switch to all-MiniLM (harmless)</text>
+<text x="20" y="179" fill="#e6e9ef"></text>
+<text x="20" y="198" fill="#e6e9ef"></text>
+<text x="20" y="217" fill="#e6e9ef">wrote monitor-demo/baseline.jsonl (1554 queries), monitor-demo/today.jsonl (800) and monitor-demo/baseline.json</text>
+<text x="20" y="236" fill="#e6e9ef"></text>
+<text x="20" y="255" fill="#8a93a3">## What the monitor says</text>
+<text x="20" y="274" fill="#e6e9ef"></text>
+<text x="20" y="293" fill="#e6e9ef">8 windows of 100 queries, thresholds set for 5% false alarms on the baseline.</text>
+<text x="20" y="312" fill="#e6e9ef"></text>
+<text x="20" y="331" fill="#e6e9ef">| window | queries | qpp_max | ks_top1 | psi_mean10 | top-1 change | alarm |</text>
+<text x="20" y="350" fill="#e6e9ef">|---|---|---|---|---|---|---|</text>
+<text x="20" y="369" fill="#e6e9ef">| 1 | 1-100 | -0.031 | 0.134 | 0.122 | +0.031 | - |</text>
+<text x="20" y="388" fill="#e6e9ef">| 2 | 101-200 | -0.002 | 0.065 | 0.102 | +0.002 | - |</text>
+<text x="20" y="407" fill="#ef7676">| 3 | 201-300 | 0.016 * | 0.113 | 0.161 | -0.016 | ALARM |</text>
+<text x="20" y="426" fill="#ef7676">| 4 | 301-400 | 0.029 * | 0.184 * | 0.213 * | -0.029 | ALARM |</text>
+<text x="20" y="445" fill="#ef7676">| 5 | 401-500 | -0.872 | 0.876 * | 4.136 * | +0.872 | ALARM |</text>
+<text x="20" y="464" fill="#ef7676">| 6 | 501-600 | -0.971 | 0.917 * | 5.914 * | +0.971 | ALARM |</text>
+<text x="20" y="483" fill="#e6e9ef">| 7 | 601-700 | -0.006 | 0.103 | 0.139 | +0.006 | - |</text>
+<text x="20" y="502" fill="#ef7676">| 8 | 701-800 | -0.013 | 0.116 | 0.222 * | +0.013 | ALARM |</text>
+<text x="20" y="521" fill="#e6e9ef"></text>
+<text x="20" y="540" fill="#e6e9ef">* = above threshold (qpp_max 0.007, ks_top1 0.165, psi_mean10 0.187)</text>
+<text x="20" y="559" fill="#e6e9ef"></text>
+<text x="20" y="578" fill="#8a93a3">## What actually happened (nDCG@10, which the monitor never sees)</text>
+<text x="20" y="597" fill="#e6e9ef"></text>
+<text x="20" y="616" fill="#e6e9ef">| window | condition | nDCG@10 drop | monitor |</text>
+<text x="20" y="635" fill="#e6e9ef">|---|---|---|---|</text>
+<text x="20" y="654" fill="#e6e9ef">| 1 | clean | +0.000 | - |</text>
+<text x="20" y="673" fill="#e6e9ef">| 2 | clean | +0.000 | - |</text>
+<text x="20" y="692" fill="#ef7676">| 3 | partial upgrade, 50% of the index (F1) | +0.022 | ALARM |</text>
+<text x="20" y="711" fill="#ef7676">| 4 | partial upgrade, 50% of the index (F1) | +0.021 | ALARM |</text>
+<text x="20" y="730" fill="#ef7676">| 5 | 10% of docs indexed without normalization (F5) | +0.200 | ALARM |</text>
+<text x="20" y="749" fill="#ef7676">| 6 | 10% of docs indexed without normalization (F5) | +0.242 | ALARM |</text>
+<text x="20" y="768" fill="#e6e9ef">| 7 | full switch to all-MiniLM (harmless) | -0.029 | - |</text>
+<text x="20" y="787" fill="#ef7676">| 8 | full switch to all-MiniLM (harmless) | -0.019 | ALARM |</text>
+</g>
+</svg>

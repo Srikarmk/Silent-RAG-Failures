@@ -1,10 +1,9 @@
 # Builds the project page's data on NFCorpus with the real F1 injector, using the
 # all-MiniLM-L6-v2 entry and retriever settings from configs/dev.yaml.
 # Usage, from the repo root:
-#   python site/scripts/make_data.py [results.parquet]
+#   python site/scripts/make_data.py
 # Writes site/data/summary.json (bundled into the page) and site/public/data/{map,queries}.json
-# (fetched by the browser). With a results parquet from `python -m silent_rag.run --config
-# configs/dev.yaml`, it also writes site/data/benchmark.json, the benchmark tables on the page.
+# (fetched by the browser). The held-out tables and the replay come from make_results.py.
 import json, sys
 import numpy as np
 import yaml
@@ -91,31 +90,3 @@ dump({k: out[k] for k in ("n_docs", "n_queries", "levels", "examples")} | {"map_
      "site/data/summary.json")
 dump(out["map"], "site/public/data/map.json")
 dump(out["all"], "site/public/data/queries.json")
-
-# benchmark tables from a runner results parquet: damage per F1 variant and severity, and per
-# detector the AUROC (seed-block CI) and the share of harmful windows caught at each severity,
-# with the threshold at the detector's highest score on clean windows (no clean window alarms)
-if len(sys.argv) > 1:
-    import pandas as pd
-    from silent_rag.eval.detector_scoring import bootstrap_auroc_ci, severity_detection_table
-    df = pd.read_parquet(sys.argv[1])
-    labels = [f for f in cfg["failures"] if f in set(df.failure)]
-    win = df.drop_duplicates(["failure", "severity", "seed", "trial"])
-    res = {"run_id": df.run_id.iloc[0], "seeds": sorted(int(s) for s in df.seed.unique()),
-           "trials": int(df.trial.nunique()), "window": int(df.window_size.iloc[0]),
-           "failures": [], "detectors": []}
-    for f in labels:
-        w = win[win.failure == f]
-        res["failures"].append({"label": f, "alt_model": cfg["failures"][f]["alt_model"], "levels": [
-            {"severity": float(s), "drop": round(float(g.ndcg_drop.mean()), 3),
-             "harmful": round(float(g.harmful.mean()), 2)} for s, g in w.groupby("severity")]})
-    for det in cfg["detectors"]:
-        thr = df[(df.detector == det) & (df.failure == "clean")].score.max()
-        for f in labels:
-            auc, lo, hi = bootstrap_auroc_ci(df, det, f)
-            t = severity_detection_table(df, det, f, thr)
-            res["detectors"].append({"detector": det, "label": f, "auroc": round(auc, 3),
-                                     "ci": [round(lo, 3), round(hi, 3)],
-                                     "caught": [round(float(v), 2) for v in t.tpr_when_harmful]})
-    dump(res, "site/data/benchmark.json")
-    print(json.dumps(res, indent=1), file=sys.stderr)

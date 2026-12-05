@@ -4,12 +4,12 @@
 
 **Detecting retrieval degradation in RAG systems without relevance labels**
 
-![Status](https://img.shields.io/badge/status-in%20progress-3b82f6?style=flat-square)
+![Status](https://img.shields.io/badge/status-complete-10b981?style=flat-square)
 ![Course](https://img.shields.io/badge/DS5500-Fall%202026-4f46e5?style=flat-square)
 ![Python](https://img.shields.io/badge/python-3.10%2B-3776ab?style=flat-square&logo=python&logoColor=white)
 ![Data](https://img.shields.io/badge/data-BEIR-10b981?style=flat-square)
 
-[Motivation](#motivation) · [Approach](#approach) · [Failures](#failure-families) · [Detectors](#detectors) · [Evaluation](#evaluation) · [Early results](#early-results) · [Timeline](#timeline) · [Monitoring your own system](#monitoring-your-own-system)
+[Project page](https://srikarmk.github.io/Silent-RAG-Failures/) · [Monitoring guide](docs/monitoring_guide.md) · [Results](#held-out-results) · [Screenshots](#screenshots) · [Running it](#running-it) · [Monitoring your own system](#monitoring-your-own-system)
 
 </div>
 
@@ -26,11 +26,12 @@ A few ways this happens in practice:
 
 Production systems don't have relevance labels, so you can't just track nDCG. Teams rely on label-free signals instead, like drift statistics or retrieval scores, and it isn't clear which of these actually catch real damage. That is the question this project tries to answer.
 
-**What we plan to release**
+**What we released**
 
-1. An open-source benchmark that injects realistic retrieval failures at controlled severity
-2. A detector-by-failure heatmap showing which signal catches what, and how early
-3. A short, practical guide to monitoring retrieval quality
+1. An open-source benchmark (`python -m silent_rag.run`) that injects retrieval failures at controlled severity and scores label-free detectors against the real nDCG@10 damage
+2. Held-out results on SciFact and FiQA: which check catches which failure, how early, and how often it alarms on harmless changes. They are summarized [below](#held-out-results) and in full in the [monitoring guide](docs/monitoring_guide.md)
+3. [`silent-rag-monitor`](#monitoring-your-own-system), a small CLI that runs the cheap checks on your own retrieval logs
+4. A [project page](https://srikarmk.github.io/Silent-RAG-Failures/) that replays real windows from the held-out run, so you can watch each check react to each failure
 
 ## Approach
 
@@ -50,29 +51,41 @@ flowchart LR
 
 ## Failure families
 
-Each failure is applied at increasing severity, from 10% up to 90% of the corpus or query traffic.
+Each failure is applied at increasing severity, mostly from 10% up to 90% of the corpus or query traffic.
 
-| ID | Failure | How we simulate it |
-|---|---|---|
-| F1 | Partial embedding upgrade | Mix vectors from two same-dimension models in one index |
-| F2 | Stale documents | Outdated content from HoH, plus injected distractors |
-| F3 | Chunking change | Re-chunk only part of the corpus |
-| F4 | Query shift | Move query traffic toward topics outside the corpus |
-| F5 | Config mismatch | Drop the query prefix, turn off vector normalization, etc. |
+| ID | Failure | Injector | How we simulate it | Where it ran |
+|---|---|---|---|---|
+| F1 | Partial embedding upgrade | `F1_partial_upgrade` | Part of the index re-embedded with bge-small or all-MiniLM; queries stay on the old model | NFCorpus, SciFact, FiQA |
+| F2 | Off-topic documents | `F2_distractors` | Unrelated ArguAna passages added to the collection | NFCorpus, SciFact, FiQA |
+| F2 | Stale copies | `F2_stale_twins` | An edited old copy of a relevant document left beside it | NFCorpus |
+| F3 | Chunking change | `F3_chunk_fallback` | Part of the corpus re-indexed as chunks, each document scored by its best chunk | MLDR, NFCorpus |
+| F4 | Questions outside the corpus | none | Not tested: there is no ground truth for them | |
+| F5 | Config mismatch | `F5_index_no_normalize`, `F5_query_cls_pooling` | New documents indexed without normalization; queries encoded with CLS instead of mean pooling | NFCorpus, SciFact, FiQA (index side) |
 
 **F1** replaces a random `severity` fraction of index rows with the same documents embedded by `alt_model`. Queries stay on the clean model. `alt_model` and `alt_revision` (a lowercase 40-character commit hash) have no defaults and must be in the config, and each replacement model gets its own label. F1 rejects an `alt_model` that is the clean model (compared ignoring case, whatever the revisions). It also rejects models that need a document prefix F1 doesn't add: `intfloat/e5-*` and `intfloat/multilingual-e5-*`, whose model cards require `passage: `. Limitations: model names are compared as written, so `all-MiniLM-L6-v2` and `sentence-transformers/all-MiniLM-L6-v2` count as different. The prefix list only blocks the models it names, so an unlisted model that needs a prefix, or an e5 copy under another org, gets through. Models are added to the list only with evidence from their card, and every replacement model is pinned in a reviewed config.
 
-We also run **negative controls**: changes that move the data around without hurting retrieval. A good detector should stay quiet on these, so they tell us its false-alarm rate. Which ones we use is still being decided in [#9](https://github.com/Srikarmk/Silent-RAG-Failures/issues/9).
+We also run **negative controls**: changes that move the data around without hurting retrieval. A good detector should stay quiet on these, so they tell us its false-alarm rate. Each is the harmless twin of a failure:
+
+| Control | Injector | What changes |
+|---|---|---|
+| Full model switch | `H_full_swap` | Documents and queries both move to bge-small or all-MiniLM; retrieval improves |
+| Mixed truncation | `H_mixed_truncation` | Part of the index re-embedded at 512 tokens instead of 256 |
+| Topic shift | `H_query_topic_shift` | Query traffic moves to one topic cluster; the index is unchanged |
+| Queries without normalization | `H_query_no_normalize` | Each query's scores are rescaled; the ranking is unchanged |
+
 
 ## Detectors
 
+`python -m silent_rag.run --list` prints every registered detector. They fall into four groups:
+
 | Family | Detectors |
 |---|---|
-| Drift statistics (ML) | PSI, Kolmogorov–Smirnov test, MMD, domain classifier |
-| Query performance prediction (IR) | Score-based signals, canary queries |
-| Other | Re-embedding check, LLM-as-judge |
+| Score statistics (QPP) | `qpp_max` (top-1 score fell), `qpp_gap`, `qpp_nqc`, `combined_scores` |
+| Drift tests on the scores | `ks_*` and `psi_*` on the top-1 score, the mean and spread of the top 10, the gap and the margin |
+| Embedding drift | `mmd_query`, `mmd_retrieved_docs`, `domain_classifier_query`, `domain_classifier_retrieved_docs` |
+| Active checks | `canary` (fixed queries with known answers), `re_embed` (re-encode a sample of the index), `llm_judge`, `two_stage` (a cheap check gates the judge) |
 
-If there's time, we'll also test whether an agentic retriever that searches more than usual is itself a sign of hidden damage.
+Most score detectors also come as `<name>_perm`, the same statistic scored by a per-window permutation p-value.
 
 ## Evaluation
 
@@ -94,12 +107,24 @@ We'll also report how big an nDCG@10 drop the common "PSI > 0.25" rule of thumb 
 | NFCorpus | 3,633 medical documents | Development. All detector tuning happens here |
 | SciFact | 5,183 scientific abstracts | Held-out evaluation |
 | FiQA | 57,638 financial forum posts | Held-out evaluation |
-| MLDR | long documents | Long-document behavior |
-| HoH | real outdated content | Source for the stale-document failure (F2) |
+| MLDR | long documents | Chunking change (F3), development only |
 
 SciFact and FiQA are never used for tuning, so the final numbers show how well the detectors generalize to data they haven't seen.
 
-## Early results
+## Held-out results
+
+Final run `c287e006fdc2` ([#29](https://github.com/Srikarmk/Silent-RAG-Failures/issues/29)): SciFact and FiQA, 3 seeds × 20 windows of 100 queries per condition, 16 detectors, a window counted as harmful when its nDCG@10 drop is significant and at least 0.02. AUROC of harmful windows against clean and harmless windows, as a range over the two datasets:
+
+| Check | F1 upgrade stalls (bge-small) | F1 (all-MiniLM) | F5 index without normalization | Alarms on a finished upgrade to bge-small |
+|---|---|---|---|---|
+| `qpp_max` | 0.92–0.96 | 0.92–0.96 | 0.10–0.14 (backwards) | 0% |
+| `ks_top1` | 0.61–0.64 | 0.61–0.65 | 1.00 | 100% |
+| `re_embed` | 0.87–0.89 | 0.83–0.84 | 0.29 | 100% |
+| `canary` | 0.86–0.90 | 0.83–0.87 | 0.88–0.93 | 100% |
+
+So no single check is enough. `qpp_max` is free and catches a stalled upgrade but reads missing normalization backwards, because unnormalized vectors raise scores; a KS test on the same scores catches that one. Off-topic documents (F2) did no measurable harm on the held-out sets, and no score-based check saw them on NFCorpus. Thresholds, false alarms, costs and the reasoning behind each recommendation are in the [monitoring guide](docs/monitoring_guide.md), and the [project page](https://srikarmk.github.io/Silent-RAG-Failures/#replay) replays the windows behind these numbers.
+
+### Baseline and window size
 
 Our first pass over SciFact is in [`notebooks/scifact_eda.ipynb`](notebooks/scifact_eda.ipynb), using `multi-qa-MiniLM-L6-cos-v1`.
 
@@ -126,16 +151,44 @@ Truncating at 256 instead of 512 tokens made no significant difference on any of
 
 ## Timeline
 
-We wrap up on **December 1**. Each milestone below has its issues on the [project board](https://github.com/users/Srikarmk/projects/2).
+All six milestones are done. Each has its issues on the [project board](https://github.com/users/Srikarmk/projects/2).
 
 | Due | Milestone | Done when | Status |
 |---|---|---|---|
-| Oct 18 | [Baseline](https://github.com/Srikarmk/Silent-RAG-Failures/milestone/1) | Model and chunking fixed; clean nDCG@10 with CIs on SciFact, FiQA, NFCorpus | Done (#8 pending) |
-| Oct 31 | [Failure injection](https://github.com/Srikarmk/Silent-RAG-Failures/milestone/2) | F1–F5 plus negative controls; nDCG@10 drops steadily with severity, negative controls don't | |
-| Nov 11 | [Drift + QPP detectors](https://github.com/Srikarmk/Silent-RAG-Failures/milestone/3) | Implemented and tuned on NFCorpus | |
-| Nov 18 | [Canary, re-embed, LLM judge](https://github.com/Srikarmk/Silent-RAG-Failures/milestone/4) | Implemented, with cost per check recorded for every detector | |
-| Nov 24 | [Held-out evaluation](https://github.com/Srikarmk/Silent-RAG-Failures/milestone/5) | AUROC, earliness and false alarms on SciFact and FiQA; heatmap; PSI analysis | |
-| Dec 1 | [Release](https://github.com/Srikarmk/Silent-RAG-Failures/milestone/6) | Benchmark, monitoring guide, final report (agentic extension only if there's time) | |
+| Oct 18 | [Baseline](https://github.com/Srikarmk/Silent-RAG-Failures/milestone/1) | Model and chunking fixed; clean nDCG@10 with CIs on SciFact, FiQA, NFCorpus | Done |
+| Oct 31 | [Failure injection](https://github.com/Srikarmk/Silent-RAG-Failures/milestone/2) | F1–F5 plus negative controls; nDCG@10 drops steadily with severity, negative controls don't | Done (F4 not tested) |
+| Nov 11 | [Drift + QPP detectors](https://github.com/Srikarmk/Silent-RAG-Failures/milestone/3) | Implemented and tuned on NFCorpus | Done |
+| Nov 18 | [Canary, re-embed, LLM judge](https://github.com/Srikarmk/Silent-RAG-Failures/milestone/4) | Implemented, with cost per check recorded for every detector | Done |
+| Nov 24 | [Held-out evaluation](https://github.com/Srikarmk/Silent-RAG-Failures/milestone/5) | AUROC, earliness and false alarms on SciFact and FiQA; heatmap; PSI analysis | Done |
+| Dec 1 | [Release](https://github.com/Srikarmk/Silent-RAG-Failures/milestone/6) | Benchmark, monitoring guide, final report | Done (the agentic extension was not attempted) |
+
+## Screenshots
+
+Real output from a fresh clone on 2026-12-05 (macOS, Python 3.14, empty caches). The terminal images are drawn from the captured text by [`docs/screenshots/render_terminal.py`](docs/screenshots/render_terminal.py); the page images are screenshots of the project page.
+
+**Install and test.** The full suite passes from a clean checkout.
+
+![Install and run the tests](docs/screenshots/terminal-install-and-test.svg)
+
+**End-to-end smoke run** (`configs/smoke.yaml`) and its report.
+
+![Smoke run and report](docs/screenshots/terminal-smoke-run.svg)
+
+**The monitor demo** on NFCorpus: clean windows stay quiet, the partial upgrade and the missing normalization alarm, and one window after a harmless full model switch raises a false alarm.
+
+![silent-rag-monitor demo](docs/screenshots/terminal-monitor-demo.svg)
+
+**The replay on the project page.** Twenty clean windows, then twenty after half the SciFact index is re-embedded with bge-small. Every check catches it (19 or 20 of 20 windows), and the KS and PSI tests also alarm on 6 of the 20 clean windows. Red bars are alarms on harmful windows, amber bars alarms on harmless ones.
+
+![Replay of a stalled upgrade](docs/screenshots/site-replay-stalled-upgrade.png)
+
+The same deployment after a finished upgrade, which improves retrieval. KS, PSI, the re-embedding check and the canaries alarm on all 20 windows after it; `qpp_max` stays quiet.
+
+![Replay of a finished upgrade](docs/screenshots/site-replay-finished-upgrade.png)
+
+The results table on the page:
+
+![Held-out results table](docs/screenshots/site-results.png)
 
 ## Running it
 
@@ -304,7 +357,7 @@ src/silent_rag/
   types.py            Dataset, RetrievalState, Observation (no labels)
   data.py             BEIR loaders, pinned revisions
   pipeline.py         embed, cache, index, search
-  inject/             failure injectors (F1-F5, H1-H3)
+  inject/             failure injectors (F1, F2, F3, F5) and the harmless controls (H_*)
   detect/             label-free detectors
   eval/               ground truth (nDCG drop, bootstrap), window-size analysis, results table
   run.py              experiment runner
@@ -314,6 +367,7 @@ configs/              dev.yaml (NFCorpus), final.yaml (held-out)
 experiments/          one-off analyses (baseline CIs, window size, truncation)
 notebooks/            exploration only
 site/                 project page (Next.js static export), deployed to GitHub Pages on push to main
+docs/                 monitoring guide, screenshots
 tests/
 ```
 
