@@ -2,6 +2,7 @@
 name = "silent-rag"
 version = "0.2.0"
 description = "Label-free monitoring of retrieval quality in RAG, and the benchmark behind it"
+readme = "README.md"
 requires-python = ">=3.10"
 # what silent-rag-monitor needs; the benchmark's heavier dependencies are in [bench]
 dependencies = [
