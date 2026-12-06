@@ -4,9 +4,17 @@ The benchmark measures which label-free checks catch which failures. This module
 those checks on a team's own traffic: no relevance labels, no model, no API key. All it
 needs per query is the similarity scores of the top 10 results.
 
-    silent-rag-monitor fit   --log good_week.jsonl --out baseline.json
-    silent-rag-monitor check --log today.jsonl --baseline baseline.json
+    silent-rag-monitor fit    --log good_week.jsonl --out baseline.json
+    silent-rag-monitor burnin --log first_hours.jsonl --baseline baseline.json   # optional
+    silent-rag-monitor check  --log today.jsonl --baseline baseline.json [--html report.html]
     silent-rag-monitor demo                      # NFCorpus, broken on purpose
+
+From Python, the same steps without files:
+
+    from silent_rag import Monitor
+    m = Monitor.fit(good_week_scores)            # a list of per-query top-10 score lists
+    m.burn_in(first_clean_scores)                # optional
+    for w in m.check(today_scores): print(w.alarm, w.reading())
 
 Log format: JSON Lines, one object per query, in the order the queries arrived:
 
@@ -38,6 +46,12 @@ worse: a full, intended model switch and a shift in what users ask set them off 
 monitoring guide's advice is to treat an alarm as the trigger for a quality check, not
 as the verdict.
 
+burnin re-centres the thresholds on the first clean windows of live traffic: each threshold
+becomes the median of the check on those windows plus the distance from the median to the
+threshold that fit found. On NFCorpus (dev, #110) this cut the worst deployment's false
+alarms from 13-80% to 10-23% across the score checks, with the mean near 5%. The burn-in has
+to be clean: a failure already under way raises the level and hides itself.
+
 Thresholds hold for the setup they were fit on: same model, same index, same k, same
 window size. Refit after an intended change.
 """
@@ -65,6 +79,9 @@ FALSE_ALARM = 0.05
 CALIBRATION_WINDOWS = 500
 # below this many queries per half, a 5% threshold rests on too few distinct windows
 MIN_QUERIES_PER_HALF = 5 * WINDOW
+# burn-in: 10 windows did as well as 20 on NFCorpus (#110); 5 was noticeably worse
+BURN_IN_WINDOWS = 10
+MIN_BURN_IN_WINDOWS = 5
 
 
 def available_checks() -> list[str]:
@@ -156,6 +173,11 @@ def read_log(path: str | Path, distances: bool = False) -> Log:
     return make_log(scores, ids, times, distances, str(path))
 
 
+def as_log(x, source: str = "scores") -> Log:
+    """A Log as is; anything else is read as per-query score lists by make_log."""
+    return x if isinstance(x, Log) else make_log(x, source=source)
+
+
 def _check(name: str) -> FeatureDrift:
     if name not in available_checks():
         raise ValueError(f"unknown check {name!r}; available: {', '.join(available_checks())}")
@@ -228,8 +250,10 @@ class Monitor:
             self.checks[name] = det
 
     @classmethod
-    def fit(cls, log: Log, checks=DEFAULT_CHECKS, window: int = WINDOW, false_alarm: float = FALSE_ALARM,
+    def fit(cls, log, checks=DEFAULT_CHECKS, window: int = WINDOW, false_alarm: float = FALSE_ALARM,
             calibration_windows: int = CALIBRATION_WINDOWS, seed: int = 0) -> "Monitor":
+        """Fit on a known-good log: a Log, or per-query top-k score lists (high to low)."""
+        log = as_log(log, "baseline")
         if isinstance(window, bool) or not isinstance(window, int) or window < 10:
             raise ValueError(f"window has to be an integer >= 10, got {window!r}")
         if not 0 < false_alarm < 0.5:
@@ -274,7 +298,10 @@ class Monitor:
                        f"A baseline of {2 * MIN_QUERIES_PER_HALF * self.window // WINDOW}+ queries is safer.")
         return out
 
-    def check(self, log: Log) -> list[WindowResult]:
+    def check(self, log) -> list[WindowResult]:
+        """Cut a log (a Log, or per-query score lists in arrival order) into consecutive windows
+        of `window` queries and score each. Queries that don't fill a last window are skipped."""
+        log = as_log(log, "log")
         if len(log) < self.window:
             raise ValueError(f"the log has {len(log)} queries, fewer than one window of {self.window}")
         results = []
@@ -291,6 +318,55 @@ class Monitor:
                 top1_noise=self.top1_noise,
             ))
         return results
+
+    def check_window(self, scores, times=None) -> WindowResult:
+        """Score one window: exactly `window` queries' top-k scores, for calling from a service
+        that collects its own windows."""
+        log = make_log(scores, times=times, source="window")
+        if len(log) != self.window:
+            raise ValueError(f"a window has {self.window} queries (the baseline's setting), got {len(log)}")
+        return self.check(log)[0]
+
+    @property
+    def burned_in(self) -> bool:
+        return "burn_in" in self.meta
+
+    def burn_in(self, log, windows: int = BURN_IN_WINDOWS) -> list[str]:
+        """Re-centre each threshold on the first `windows` windows of `log`, which must be clean.
+
+        new threshold = median of the check on those windows + (fit threshold - median of the
+        check on the fit's calibration windows). Running it again starts from the fit thresholds,
+        not from the last burn-in. Returns warnings; the monitor is changed in place."""
+        log = as_log(log, "burn-in log")
+        if isinstance(windows, bool) or not isinstance(windows, int) or windows < MIN_BURN_IN_WINDOWS:
+            raise ValueError(f"windows has to be an integer >= {MIN_BURN_IN_WINDOWS}, got {windows!r}")
+        clean = self.meta.get("clean_scores")
+        if not clean or any(name not in clean for name in self.thresholds):
+            raise ValueError("this baseline has no calibration medians (it predates burn-in); refit it")
+        have = len(log) // self.window
+        if have < windows:
+            raise ValueError(f"the burn-in log has {len(log)} queries, {have} windows of {self.window}; "
+                             f"it needs {windows} ({windows * self.window} queries)")
+        fit_thresholds = self.meta.get("burn_in", {}).get("fit_thresholds", self.thresholds)
+        results = self.check(Log(log.query_ids[:windows * self.window], log.scores[:windows * self.window],
+                                 log.times[:windows * self.window]))
+        warnings = []
+        before = [i for i, r in enumerate(results, 1)
+                  if any(r.scores[n] > fit_thresholds[n] for n in fit_thresholds)]
+        if before:
+            warnings.append(f"burn-in window(s) {', '.join(map(str, before))} already alarm on the fit thresholds. "
+                            "If something was wrong during the burn-in, the shifted thresholds will hide it; "
+                            "confirm these queries are healthy before trusting the result.")
+        new = {}
+        for name, t in fit_thresholds.items():
+            level = float(np.median([r.scores[name] for r in results]))
+            new[name] = level + (t - clean[name]["median"])
+        self.thresholds = new
+        self.meta["burn_in"] = {
+            "windows": windows, "queries": windows * self.window, "fit_thresholds": dict(fit_thresholds),
+            "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        }
+        return warnings
 
     def to_dict(self) -> dict:
         from importlib.metadata import PackageNotFoundError, version
@@ -353,6 +429,146 @@ def format_report(monitor: Monitor, results: list[WindowResult], leftover: int) 
     return "\n".join(lines)
 
 
+CHECK_LABELS = {
+    "qpp_max": "Top-1 score fell (qpp_max)",
+    "ks_top1": "KS test on top-1 scores (ks_top1)",
+    "psi_mean10": "PSI on mean top-10 score (psi_mean10)",
+}
+
+
+def _esc(x) -> str:
+    import html as _html
+
+    return _html.escape(str(x), quote=True)
+
+
+def _bars(values, threshold, alarms, labels, height=120, width=760) -> str:
+    """An inline SVG bar chart: one bar per window, the threshold as a dashed line."""
+    n = len(values)
+    hi = max(max(values), threshold)
+    # a one-sided check (qpp_*) can go far below zero when scores rise; clip that side so the
+    # bars near the threshold stay readable. Clipped bars are drawn faded.
+    lo = max(min(0.0, min(values), threshold), -1.5 * hi if hi > 0 else float("-inf"))
+    span = (hi - lo) or 1.0
+    pad_top, pad_bottom = 8, 4
+    usable = height - pad_top - pad_bottom
+
+    def y(v):
+        return pad_top + (hi - max(v, lo)) / span * usable
+
+    step = width / n
+    bar = max(1.0, step - (2 if step > 6 else 0.5))
+    parts = [f'<svg viewBox="0 0 {width} {height}" preserveAspectRatio="none" role="img" '
+             f'aria-label="one bar per window; dashed line is the threshold">']
+    zero = y(0.0)
+    for i, (v, a, lab) in enumerate(zip(values, alarms, labels)):
+        top, bottom = sorted((y(v), zero))
+        cls = ("bar alarm" if a else "bar") + (" clipped" if v < lo else "")
+        parts.append(f'<rect class="{cls}" x="{i * step:.2f}" y="{top:.2f}" width="{bar:.2f}" '
+                     f'height="{max(bottom - top, 1):.2f}" rx="1.5"><title>{_esc(lab)}: {v:.4f}'
+                     f'{" (alarm)" if a else ""}</title></rect>')
+    parts.append(f'<line class="threshold" x1="0" x2="{width}" y1="{y(threshold):.2f}" y2="{y(threshold):.2f}"/>')
+    if lo < 0 < hi:
+        parts.append(f'<line class="zero" x1="0" x2="{width}" y1="{zero:.2f}" y2="{zero:.2f}"/>')
+    parts.append("</svg>")
+    return "".join(parts)
+
+
+def html_report(monitor: Monitor, results: list[WindowResult], leftover: int, source: str | None = None) -> str:
+    """A self-contained HTML page (no scripts, no external files) of a check run."""
+    names = list(monitor.thresholds)
+    n_alarm = sum(r.alarm for r in results)
+    labels = []
+    for i, r in enumerate(results, 1):
+        lab = f"window {i}, queries {r.start + 1}-{r.end}"
+        if r.first_time:
+            lab += f", {r.first_time} to {r.last_time}"
+        labels.append(lab)
+    created = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    meta = monitor.meta
+    calib = "re-centred on " + f"{meta['burn_in']['windows']} burn-in windows" if monitor.burned_in else "fit thresholds"
+
+    charts = []
+    for n in names:
+        vals = [r.scores[n] for r in results]
+        al = [r.alarms[n] for r in results]
+        charts.append(
+            f'<section class="chart"><div class="chart__head"><h3>{_esc(CHECK_LABELS.get(n, n))}</h3>'
+            f'<span class="muted">{sum(al)} of {len(al)} windows above {monitor.thresholds[n]:.4f}</span></div>'
+            f'{_bars(vals, monitor.thresholds[n], al, labels)}</section>')
+    readings = {}
+    for i, r in enumerate(results, 1):
+        if r.alarm:
+            readings.setdefault(r.reading(), []).append(i)
+    read_html = "".join(
+        f'<li><b>{"Window" if len(ix) == 1 else "Windows"} {", ".join(map(str, ix))}.</b> {_esc(t)}</li>'
+        for t, ix in readings.items())
+
+    head = "".join(f"<th>{_esc(n)}</th>" for n in names)
+    rows = []
+    for i, r in enumerate(results, 1):
+        when = f"{r.start + 1}–{r.end}"
+        t = f'<span class="muted small">{_esc(r.first_time)} to {_esc(r.last_time)}</span>' if r.first_time else ""
+        cells = "".join(f'<td class="num{" hot" if r.alarms[n] else ""}">{r.scores[n]:.4f}</td>' for n in names)
+        rows.append(f'<tr class="{"is-alarm" if r.alarm else ""}"><td class="num">{i}</td><td>{when} {t}</td>{cells}'
+                    f'<td class="num">{r.top1_change:+.4f}</td><td>{"ALARM" if r.alarm else "–"}</td></tr>')
+    thr = "".join(f"<td class='num'>{monitor.thresholds[n]:.4f}</td>" for n in names)
+
+    status = (f'<p class="status bad">{n_alarm} of {len(results)} windows alarmed</p>' if n_alarm
+              else f'<p class="status good">No alarms in {len(results)} windows</p>')
+    left = f"<p class='muted'>The last {leftover} queries don't fill a window and weren't checked.</p>" if leftover else ""
+    return f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>silent-rag-monitor report{(" – " + _esc(source)) if source else ""}</title>
+<style>
+:root {{ --bg:#f7f6f2; --ink:#16181d; --muted:#6b6f78; --line:#dedbd2; --blue:#2f5bd3; --red:#c2402f; --green:#2f7d4f; }}
+* {{ box-sizing:border-box; }}
+body {{ margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,sans-serif; }}
+main {{ max-width:860px; margin:0 auto; padding:48px 24px 80px; }}
+h1 {{ font-size:26px; font-weight:600; margin:0 0 4px; letter-spacing:-0.01em; }}
+h2 {{ font-size:17px; font-weight:600; margin:40px 0 12px; }}
+h3 {{ font-size:14px; font-weight:600; margin:0; }}
+.muted {{ color:var(--muted); }} .small {{ font-size:12px; }}
+.status {{ font-size:20px; font-weight:600; margin:28px 0 4px; }} .status.bad {{ color:var(--red); }} .status.good {{ color:var(--green); }}
+dl {{ display:grid; grid-template-columns:max-content 1fr; gap:4px 20px; margin:16px 0 0; font-size:14px; }}
+dt {{ color:var(--muted); }} dd {{ margin:0; }}
+.chart {{ margin:0 0 22px; }} .chart__head {{ display:flex; justify-content:space-between; align-items:baseline; gap:12px; margin-bottom:6px; flex-wrap:wrap; }}
+.chart__head span {{ font-size:12px; }}
+svg {{ display:block; width:100%; height:120px; background:#fff; border:1px solid var(--line); border-radius:6px; }}
+.bar {{ fill:#b9c0cc; }} .bar.alarm {{ fill:var(--red); }} .bar.clipped {{ opacity:.45; }}
+.threshold {{ stroke:var(--blue); stroke-width:1.5; stroke-dasharray:5 4; vector-effect:non-scaling-stroke; }}
+.zero {{ stroke:#999; stroke-width:1; vector-effect:non-scaling-stroke; }}
+ul.readings {{ padding-left:18px; }} ul.readings li {{ margin-bottom:8px; }}
+table {{ border-collapse:collapse; width:100%; font-size:13px; }}
+th, td {{ text-align:left; padding:6px 10px 6px 0; border-bottom:1px solid var(--line); vertical-align:top; }}
+th {{ font-weight:600; color:var(--muted); }}
+td.num {{ font-variant-numeric:tabular-nums; white-space:nowrap; }} td.hot {{ color:var(--red); font-weight:600; }}
+tr.is-alarm td:last-child {{ color:var(--red); font-weight:600; }}
+.note {{ margin-top:28px; font-size:13px; color:var(--muted); }}
+</style></head><body><main>
+<h1>Retrieval score monitor</h1>
+<p class="muted">silent-rag-monitor report{(" for " + _esc(source)) if source else ""}, {created}</p>
+{status}
+<dl>
+<dt>Windows</dt><dd>{len(results)} of {monitor.window} queries</dd>
+<dt>Thresholds</dt><dd>{monitor.false_alarm:.0%} false alarms on the baseline, {calib}</dd>
+<dt>Baseline</dt><dd>{meta.get("baseline_queries", "?")} queries, fit {_esc(meta.get("created", "?"))}</dd>
+</dl>
+<h2>Each check, window by window</h2>
+<p class="muted small">Bars are window scores, red when above the dashed threshold. Hover a bar for its window.</p>
+{"".join(charts)}
+{"<h2>What the benchmark saw behind these patterns</h2><ul class='readings'>" + read_html + "</ul>" if readings else ""}
+<h2>All windows</h2>
+<table><thead><tr><th>#</th><th>Queries</th>{head}<th>Top-1 change</th><th>Alarm</th></tr></thead>
+<tbody>{"".join(rows)}<tr><td></td><td class="muted">threshold</td>{thr}<td></td><td></td></tr></tbody></table>
+{left}
+<p class="note">An alarm means the scores look different from the baseline, not that answers got worse. Check a sample of the
+alarmed queries by hand, or run a relevance check, before acting. Thresholds hold for the model, index, k and window size the
+baseline was fit on.</p>
+</main></body></html>
+"""
+
+
 def cmd_fit(args) -> int:
     log = read_log(args.log, args.distances)
     checks = [c.strip() for c in args.checks.split(",")] if args.checks else DEFAULT_CHECKS
@@ -368,11 +584,30 @@ def cmd_fit(args) -> int:
     return 0
 
 
+def cmd_burnin(args) -> int:
+    m = Monitor.load(args.baseline)
+    log = read_log(args.log, args.distances)
+    before = dict(m.meta.get("burn_in", {}).get("fit_thresholds", m.thresholds))
+    for w in m.burn_in(log, args.windows):
+        print(f"warning: {w}", file=sys.stderr)
+    out = args.out or args.baseline
+    m.save(out)
+    print(f"re-centred {len(m.thresholds)} thresholds on the first {args.windows} windows "
+          f"({args.windows * m.window} queries) of {args.log}:")
+    for name, t in m.thresholds.items():
+        print(f"  {name:<12} {before[name]:.4f} -> {t:.4f}")
+    print(f"wrote {out}")
+    return 0
+
+
 def cmd_check(args) -> int:
     m = Monitor.load(args.baseline)
     log = read_log(args.log, args.distances)
     results = m.check(log)
     leftover = len(log) - (results[-1].end if results else 0)
+    if args.html:
+        Path(args.html).write_text(html_report(m, results, leftover, Path(args.log).name))
+        print(f"wrote {args.html}", file=sys.stderr)
     if args.json:
         print(json.dumps({"windows": [r.to_dict() for r in results], "thresholds": m.thresholds,
                           "leftover_queries": leftover}, indent=2))
@@ -399,7 +634,15 @@ def main(argv=None) -> int:
     c.add_argument("--log", required=True)
     c.add_argument("--baseline", required=True)
     c.add_argument("--json", action="store_true", help="machine-readable output")
+    c.add_argument("--html", help="also write a self-contained HTML report to this path")
     c.add_argument("--distances", action="store_true")
+
+    b = sub.add_parser("burnin", help="re-centre a baseline's thresholds on the first clean windows of live traffic")
+    b.add_argument("--log", required=True, help="the first queries after a verified-healthy deploy")
+    b.add_argument("--baseline", required=True)
+    b.add_argument("--out", help="where to write the updated baseline (default: overwrite --baseline)")
+    b.add_argument("--windows", type=int, default=BURN_IN_WINDOWS, help=f"default {BURN_IN_WINDOWS}")
+    b.add_argument("--distances", action="store_true")
 
     d = sub.add_parser("demo", help="NFCorpus with failures injected on purpose (downloads ~180 MB once)")
     d.add_argument("--out", default="monitor-demo", help="folder for the demo's logs and baseline")
@@ -412,6 +655,8 @@ def main(argv=None) -> int:
             return cmd_fit(args)
         if args.cmd == "check":
             return cmd_check(args)
+        if args.cmd == "burnin":
+            return cmd_burnin(args)
         if args.cmd == "checks":
             print("\n".join(available_checks()))
             return 0

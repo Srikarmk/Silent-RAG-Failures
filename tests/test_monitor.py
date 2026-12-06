@@ -167,3 +167,109 @@ def test_cli_exit_codes(tmp_path, capsys):
     assert set(out["windows"][0]["scores"]) == set(mon.DEFAULT_CHECKS)
     assert mon.main(["check", "--log", str(tmp_path / "missing.jsonl"), "--baseline", str(b)]) == 2
     assert "no such file" in capsys.readouterr().err
+
+
+# --- the Python API: score lists in, no files ---
+
+def test_fit_and_check_take_plain_score_lists(fitted):
+    m = Monitor.fit([list(row) for row in scores(1000)], window=100, calibration_windows=100)
+    results = m.check(scores(250, seed=4).tolist())
+    assert len(results) == 2
+    assert set(results[0].scores) == set(m.thresholds)
+
+
+def test_check_window_scores_exactly_one_window(fitted):
+    s = scores(100, shift=-0.05, seed=5)
+    r = fitted.check_window(s)
+    assert r.alarms["qpp_max"] and r.start == 0 and r.end == 100
+    assert r.scores == fitted.check(make_log(s))[0].scores
+    with pytest.raises(ValueError, match="a window has 100 queries"):
+        fitted.check_window(scores(99))
+
+
+def test_the_monitor_is_importable_from_the_package():
+    import silent_rag
+
+    assert silent_rag.Monitor is Monitor
+    with pytest.raises(AttributeError):
+        silent_rag.nothing_here
+
+
+# --- burn-in ---
+
+def fresh(**kw):
+    return Monitor.fit(make_log(scores(2000)), window=100, calibration_windows=200, **kw)
+
+
+def test_burn_in_follows_a_harmless_level_change():
+    # live traffic sits a little lower than the baseline week; nothing is broken
+    m = fresh()
+    live = scores(6000, shift=-0.012, seed=6)
+    before = np.mean([r.alarms["qpp_max"] for r in m.check(live[1000:])])
+    m.burn_in(live[:1000])
+    after = np.mean([r.alarms["qpp_max"] for r in m.check(live[1000:])])
+    assert before > 0.1 and after < 0.08, (before, after)
+    assert m.burned_in and m.meta["burn_in"]["windows"] == 10
+
+
+def test_burn_in_still_catches_a_real_fall():
+    m = fresh()
+    m.burn_in(scores(1000, seed=7))
+    assert all(r.alarms["qpp_max"] for r in m.check(scores(300, shift=-0.05, seed=8)))
+
+
+def test_burn_in_twice_starts_from_the_fit_thresholds():
+    m = fresh()
+    fit = dict(m.thresholds)
+    m.burn_in(scores(1000, shift=-0.03, seed=9))
+    once = dict(m.thresholds)
+    m.burn_in(scores(1000, shift=-0.03, seed=9))
+    assert m.thresholds == pytest.approx(once)
+    assert m.meta["burn_in"]["fit_thresholds"] == fit
+
+
+def test_burn_in_warns_when_the_burn_in_already_alarms():
+    m = fresh()
+    warnings = m.burn_in(scores(1000, shift=-0.08, seed=10))
+    assert warnings and "already alarm" in warnings[0]
+
+
+def test_burn_in_refuses_too_little_traffic():
+    m = fresh()
+    with pytest.raises(ValueError, match="needs 10"):
+        m.burn_in(scores(900, seed=11))
+    with pytest.raises(ValueError, match=">= 5"):
+        m.burn_in(scores(1000, seed=11), windows=3)
+
+
+def test_burn_in_survives_save_and_load(tmp_path):
+    m = fresh()
+    m.burn_in(scores(1000, shift=-0.02, seed=12))
+    m.save(tmp_path / "b.json")
+    loaded = Monitor.load(tmp_path / "b.json")
+    assert loaded.thresholds == pytest.approx(m.thresholds) and loaded.burned_in
+
+
+# --- HTML report and the new CLI commands ---
+
+def test_html_report_is_self_contained_and_marks_alarms(fitted):
+    results = fitted.check(np.vstack([scores(300, seed=13), scores(200, shift=-0.06, seed=14)]))
+    page = mon.html_report(fitted, results, 0, "today.jsonl")
+    n = sum(r.alarm for r in results)
+    assert page.startswith("<!DOCTYPE html>") and f"{n} of 5 windows alarmed" in page
+    assert page.count("<svg") == len(fitted.thresholds)
+    assert "<script" not in page and "http" not in page.split("</style>")[1]
+
+
+def test_cli_burnin_and_html(tmp_path, capsys):
+    base = write_jsonl(tmp_path / "base.jsonl", scores(2000))
+    b = tmp_path / "b.json"
+    assert mon.main(["fit", "--log", str(base), "--out", str(b), "--calibration-windows", "100"]) == 0
+    live = write_jsonl(tmp_path / "live.jsonl", scores(1000, shift=-0.01, seed=15))
+    assert mon.main(["burnin", "--log", str(live), "--baseline", str(b), "--out", str(tmp_path / "b2.json")]) == 0
+    assert "->" in capsys.readouterr().out
+    assert Monitor.load(tmp_path / "b2.json").burned_in and not Monitor.load(b).burned_in
+    page = tmp_path / "r.html"
+    mon.main(["check", "--log", str(live), "--baseline", str(tmp_path / "b2.json"), "--html", str(page)])
+    assert "<svg" in page.read_text()
+    assert mon.main(["burnin", "--log", str(base), "--baseline", str(b), "--windows", "2"]) == 2

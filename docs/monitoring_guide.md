@@ -214,6 +214,7 @@ A threshold set on other deployments' clean windows averages about 5% false alar
 - 10 and 20 windows give nearly the same result. 5 is noticeably worse.
 - 10 windows are too few to set a threshold from scratch: a burn-in quantile alone gave up to 15% false alarms on average.
 - **The burn-in must be clean.** A failure already under way during those 10 windows raises the deployment's level and hides itself. Run the burn-in right after a verified deploy, and confirm it with a relevance check.
+- `silent-rag-monitor burnin` does this on your own logs, and warns if a burn-in window already alarms ([docs](https://srikarmk.github.io/Silent-RAG-Failures/docs/#thresholds)).
 
 **Fit the reference on at least 200 questions** (#96). We fit every check on 100. On NFCorpus's train split (20 seeds as deployments, 40 clean windows each), doubling the reference cut the worst deployment's false alarms under the pooled threshold from 52% to 25% for `qpp_max` and from 60% to 12% for `psi_mean10`, with the average still at 5%. It also raised F1 detection: `qpp_max` from 50% to 62%, `psi_mean10` from 24% to 43%, `ks_top1` from 32% to 47%. Going to 400 helped less. It costs 100 more questions before monitoring starts.
 

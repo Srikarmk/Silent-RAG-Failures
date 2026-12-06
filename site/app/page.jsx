@@ -5,9 +5,9 @@ import Replay from "@/components/Replay";
 import IndexMap from "@/components/IndexMap";
 import QueryExplorer from "@/components/QueryExplorer";
 import Reveal from "@/components/Reveal";
+import Link from "next/link";
+import SiteHeader, { SiteFooter, REPO, GUIDE } from "@/components/SiteHeader";
 
-const REPO = "https://github.com/Srikarmk/Silent-RAG-Failures";
-const GUIDE = `${REPO}/blob/main/docs/monitoring_guide.md`;
 
 const steps = [
   {
@@ -92,19 +92,7 @@ const backwards = (xs) => Math.max(...xs) < 0.4;
 export default function Page() {
   return (
     <>
-      <header className="bar">
-        <div className="wrap bar__inner">
-          <a className="wordmark" href="#top">Silent Failures</a>
-          <nav aria-label="Sections">
-            <a href="#replay">Replay</a>
-            <a href="#failures">Failures</a>
-            <a href="#results">Results</a>
-            <a href="#guide">Guide</a>
-            <a href="#run">Run it</a>
-            <a className="bar__cta" href={REPO}>GitHub</a>
-          </nav>
-        </div>
-      </header>
+      <SiteHeader links={[["Replay", "#replay"], ["Failures", "#failures"], ["Results", "#results"], ["Guide", "#guide"], ["Run it", "#run"], ["Docs", "/docs/"]]} />
 
       <main id="top" className="wrap">
         <section className="hero" aria-labelledby="hero-title">
@@ -327,37 +315,26 @@ export default function Page() {
             <p>
               <code>silent-rag-monitor</code> runs the cheap checks on a team’s own retrieval logs.
               It needs no labels, no model and no API key, only each query’s top 10 similarity
-              scores. The demo builds logs from NFCorpus, breaks part of them, and prints what the
-              monitor says next to what really happened.
+              scores. Fit a baseline on a good week, re-centre it on the first clean hours after a
+              deploy, then check each day’s traffic and get a table or an HTML report.
             </p>
             <p>
-              The full benchmark reproduces from a fresh clone on Linux, macOS and Windows, checked
-              on every change by CI. <a href={`${REPO}#running-it`}>Setup and screenshots</a>.
+              <Link href="/docs/">Read the docs</Link>, or{" "}
+              <Link href="/docs/#try">check a log in your browser</Link> without installing anything.
+              The full benchmark reproduces from a fresh clone on Linux, macOS and Windows, checked on
+              every change by CI.
             </p>
           </div>
-          <pre className="terminal" data-ui><code>{`pip install "silent-rag[bench] @ git+${REPO}.git"
-silent-rag-monitor demo
+          <pre className="terminal" data-ui><code>{`pipx install silent-rag
 
-# on your own logs: one JSON line per query with its top-10 scores
-silent-rag-monitor fit   --log last_week.jsonl --out baseline.json
-silent-rag-monitor check --log today.jsonl --baseline baseline.json`}</code></pre>
+# one JSON line per query with its top-10 scores
+silent-rag-monitor fit    --log last_week.jsonl --out baseline.json
+silent-rag-monitor burnin --log first_hours.jsonl --baseline baseline.json
+silent-rag-monitor check  --log today.jsonl --baseline baseline.json --html report.html`}</code></pre>
         </Reveal>
       </main>
 
-      <footer className="footer">
-        <div className="wrap footer__inner">
-          <div>
-            <p className="wordmark">Silent Failures</p>
-            <p className="muted">DS5500 Capstone, Northeastern University, Fall 2026</p>
-          </div>
-          <p className="muted">Srikar Manda, Alekhya Bulusu, Shane Hussey, Ying-Jen Chiang</p>
-          <p>
-            <a href={REPO}>Code</a>
-            <a href={GUIDE}>Guide</a>
-            <a href={`${REPO}/issues`}>Issues</a>
-          </p>
-        </div>
-      </footer>
+      <SiteFooter />
     </>
   );
 }
