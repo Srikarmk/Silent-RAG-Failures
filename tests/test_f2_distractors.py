@@ -1,4 +1,5 @@
 import dataclasses
+import types
 
 import numpy as np
 import pytest
@@ -36,9 +37,23 @@ def distractors(monkeypatch, n=40, **settings):
     return inj, state
 
 
-def test_distractors_sources_are_never_an_evaluation_dataset():
-    assert not set(data.DISTRACTOR_SOURCES) & (runner.DEV_DATASETS | runner.HELD_OUT)
-    assert not set(data.DISTRACTOR_SOURCES) & set(data.SOURCES)
+def test_distractors_source_is_never_the_target_dataset(monkeypatch):
+    # ArguAna and NFCorpus are both distractor sources and evaluation sets, so the guard is
+    # per dataset: a source can't be added to itself
+    monkeypatch.setattr(Distractors, "load", staticmethod(lambda name: {"d": "x"}))
+    target = types.SimpleNamespace(name="arguana", corpus={"a": "y"})
+    with pytest.raises(ValueError, match="the dataset itself"):
+        Distractors.check_dataset({"source": "arguana"}, [0.1], target)
+    with pytest.raises(ValueError, match="the dataset itself"):
+        Distractors.check_dataset({}, [0.1], target)
+    Distractors.check_dataset({"source": "nfcorpus"}, [0.1], target)
+
+
+def test_every_distractor_source_is_pinned():
+    for name, src in data.DISTRACTOR_SOURCES.items():
+        assert len(src["revision"]) == 40, name
+        if name in data.SOURCES:  # same corpus as the evaluation loader
+            assert (src["repo"], src["revision"]) == (data.SOURCES[name]["repo"], data.SOURCES[name]["revision"])
 
 
 def test_distractors_rejects_an_unknown_source():

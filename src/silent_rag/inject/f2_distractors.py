@@ -47,6 +47,9 @@ class Distractors(Injector):
         # severity is a share of the target corpus, so a big corpus can need more docs than
         # the source has (ArguAna: ~8.7k, so FiQA's ~57k docs fail above ~0.15)
         source = params.get("source", "arguana")
+        if source == dataset.name:
+            # the added docs would be copies of the dataset's own documents, not distractors
+            raise ValueError(f"source {source!r} is the dataset itself; pick another source")
         available = len(cls.load(source))
         need = round(max(severities) * len(dataset.corpus))
         if need > available:

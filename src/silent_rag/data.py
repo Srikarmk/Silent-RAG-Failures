@@ -38,7 +38,46 @@ SOURCES = {
         "qrels": "BeIR/fiqa-qrels",
         "qrels_revision": "252958f2d646e22cab6d0c72dd3f0d5de6d0655a",
     },
+    # Extra held-out sets, added after the final run (#29) to check that its conclusions hold
+    # on other domains. BEIR ships only test qrels for these, so `probe_holdout` test queries
+    # are set aside as the "train" split the canary detector draws from (see `load`).
+    "scidocs": {
+        "repo": "BeIR/scidocs",
+        "revision": "acebceec772628c6679d76d6cff30ad517d17f4e",
+        "qrels": "BeIR/scidocs-qrels",
+        "qrels_revision": "735ea1048e37b1ebce14c6dc3d33a5edaf66d3dc",
+        "probe_holdout": 200,
+    },
+    "arguana": {
+        "repo": "BeIR/arguana",
+        "revision": "9bcf8fc0320c4e3860e25b8b85fa205fcdd7078f",
+        "qrels": "BeIR/arguana-qrels",
+        "qrels_revision": "ae5468c6f1c198109a8af5f0d4dc58bd18b6fea7",
+        "probe_holdout": 200,
+        # Most ArguAna queries are themselves documents in the corpus, so each would retrieve
+        # itself at rank 1 with a score near 1. BEIR's evaluation drops identical ids after
+        # search; we drop those documents from the index instead. None of the 1,298 is
+        # relevant to any query, so the ground truth is unchanged.
+        "drop_query_docs": True,
+    },
+    "cqadupstack_android": {
+        "repo": "BeIR/cqadupstack",
+        "revision": "e84b7220ce5a4e6c49aeb568983b0ec5a7584c2c",
+        "qrels": "BeIR/cqadupstack-qrels",
+        "qrels_revision": "13595a9f221256a9a21e91c8b0fed3563382b6a7",
+        "subset": "android",
+        "probe_holdout": 200,
+    },
+    "cqadupstack_programmers": {
+        "repo": "BeIR/cqadupstack",
+        "revision": "e84b7220ce5a4e6c49aeb568983b0ec5a7584c2c",
+        "qrels": "BeIR/cqadupstack-qrels",
+        "qrels_revision": "13595a9f221256a9a21e91c8b0fed3563382b6a7",
+        "subset": "programmers",
+        "probe_holdout": 200,
+    },
 }
+PROBE_SEED = 0  # which test queries a probe_holdout set aside; fixed so every run agrees
 
 
 MLDR = {
@@ -111,10 +150,13 @@ def load_mldr(split: str = "test", fetch=_hub_file) -> Dataset:
     return Dataset(name="mldr_en", corpus=corpus, queries=queries, qrels=qrels)
 
 
-# Corpora used only as a source of distractor documents for F2_distractors.
-# Never a held-out set and never a dataset we evaluate on, so adding them can't leak anything.
+# Corpora used as a source of distractor documents for F2_distractors. Never a dataset in
+# the same run: ArguAna is the source for every target except ArguAna itself, which takes
+# NFCorpus (medical abstracts, off-topic for debate arguments). Nothing is tuned on a
+# distractor source, so using one can't leak anything.
 DISTRACTOR_SOURCES = {
     "arguana": {"repo": "BeIR/arguana", "revision": "9bcf8fc0320c4e3860e25b8b85fa205fcdd7078f"},
+    "nfcorpus": {"repo": "BeIR/nfcorpus", "revision": "b5026a0e96e8a7ac4f95f482a596389289d46269"},
 }
 
 
@@ -131,24 +173,63 @@ def doc_text(title: str | None, text: str | None) -> str:
     return f"{(title or '').strip()} {(text or '').strip()}".strip()
 
 
-def load(name: str, split: str = "test") -> Dataset:
-    if name == "mldr_en":
-        return load_mldr(split)
+def _beir_tables(src: dict, split: str):
+    """corpus, queries and `split` qrels rows of a BEIR source, with or without a subset folder."""
     from datasets import load_dataset
 
+    sub = src.get("subset")
+    if sub is None:
+        corpus = load_dataset(src["repo"], "corpus", split="corpus", revision=src["revision"])
+        queries = load_dataset(src["repo"], "queries", split="queries", revision=src["revision"])
+        qrels = load_dataset(src["qrels"], split=split, revision=src["qrels_revision"])
+        return corpus, queries, qrels
+    files = lambda kind: {kind: f"{sub}/{kind}/*.parquet"}  # noqa: E731
+    corpus = load_dataset(src["repo"], data_files=files("corpus"), split="corpus", revision=src["revision"])
+    queries = load_dataset(src["repo"], data_files=files("queries"), split="queries", revision=src["revision"])
+    qrels = load_dataset(src["qrels"], data_files={split: f"{sub}/{split}.tsv"}, split=split,
+                         revision=src["qrels_revision"], delimiter="\t")
+    return corpus, queries, qrels
+
+
+def probe_ids(qrels_ids: list[str], n: int) -> set[str]:
+    """The `n` test queries a test-only dataset sets aside for probes, fixed by PROBE_SEED."""
+    ids = sorted(qrels_ids)
+    return {ids[i] for i in np.random.default_rng(PROBE_SEED).choice(len(ids), n, replace=False)}
+
+
+def load(name: str, split: str = "test") -> Dataset:
+    """A BEIR dataset with its `split` qrels.
+
+    For a test-only dataset (`probe_holdout` in SOURCES), split="train" returns the
+    held-aside probe queries and split="test" the rest, so a probe can never be scored.
+    """
+    if name == "mldr_en":
+        return load_mldr(split)
+
     src = SOURCES[name]
-    corpus = load_dataset(src["repo"], "corpus", split="corpus", revision=src["revision"])
-    queries = load_dataset(src["repo"], "queries", split="queries", revision=src["revision"])
-    qrels_rows = load_dataset(src["qrels"], split=split, revision=src["qrels_revision"])
+    holdout = src.get("probe_holdout")
+    corpus, queries, qrels_rows = _beir_tables(src, "test" if holdout else split)
 
     qrels: dict[str, dict[str, int]] = {}
     for row in qrels_rows:
         qrels.setdefault(str(row["query-id"]), {})[str(row["corpus-id"])] = int(row["score"])
+    if holdout:
+        if split not in ("train", "test"):
+            raise ValueError(f"{name} has only test qrels; split must be 'test' or 'train' (the probes)")
+        probes = probe_ids(list(qrels), holdout)
+        qrels = {q: r for q, r in qrels.items() if (q in probes) == (split == "train")}
 
     query_text = {str(q["_id"]): q["text"] for q in queries}
+    docs = {str(d["_id"]): doc_text(d["title"], d["text"]) for d in corpus}
+    if src.get("drop_query_docs"):
+        rel = {d for r in qrels.values() for d, v in r.items() if v > 0}
+        own = set(query_text) & set(docs)
+        if own & rel:
+            raise ValueError(f"{name}: {len(own & rel)} query documents are relevant to a query; can't drop them")
+        docs = {d: t for d, t in docs.items() if d not in own}
     return Dataset(
         name=name,
-        corpus={str(d["_id"]): doc_text(d["title"], d["text"]) for d in corpus},
+        corpus=docs,
         # qrels order, so query order matches the pilot runs
         queries={q: query_text[q] for q in qrels},
         qrels=qrels,

@@ -62,7 +62,7 @@ const checks = [
 ];
 
 const advice = [
-  ["Watch the top retrieval score all the time.", "It is free, and caught a half-finished upgrade with AUROC 0.92–0.96 on data it was never tuned on."],
+  ["Watch the top retrieval score all the time.", "It is free, and caught a half-finished upgrade to bge-small with AUROC 0.91–0.96 on six datasets it was never tuned on."],
   ["Pair it with a KS or PSI test on the same scores.", "The top score only alarms when scores fall. KS caught every harmful window of an index built partly without normalization."],
   ["Re-embed a sample after every re-indexing job.", "It catches a stalled upgrade from 10% of the index, and fires on every model change, good or bad."],
   ["Treat an alarm as “something changed”.", "Confirm with a relevance check. An LLM judge behind the cheap checks cut false alarms from 13% to 5% on NFCorpus."],
@@ -78,6 +78,9 @@ const costs = [
   ["LLM judge, 100 × 5 (local model)", "~5 min uncached"],
 ];
 
+const EXTRA = [["arguana", "ArguAna"], ["scidocs", "SciDocs"], ["cqadupstack_android", "Android"], ["cqadupstack_programmers", "Programmers"]];
+const tone = (x) => (x === null ? "" : x >= 0.8 ? "good" : x < 0.4 ? "bad" : "");
+const swapHarm = (d) => heldout.datasets[d].harm.find((r) => r.failure === "H_full_swap_bge").harmful;
 const ds2 = (det, f) => ["scifact", "fiqa"].map((d) => heldout.datasets[d].auroc[det][f]);
 const alarms2 = (det, c) => ["scifact", "fiqa"].map((d) => heldout.datasets[d].alarms[det][c]);
 const two = (xs, fmt) => xs.map(fmt).join(" / ");
@@ -108,7 +111,7 @@ export default function Page() {
           <h1 id="hero-title">No errors. Worse answers.</h1>
           <p className="lead">
             Silent Failures is a benchmark that breaks RAG retrieval on purpose, then tests which
-            label-free signals notice before users do. Tuned on NFCorpus, tested on SciFact and FiQA.
+            label-free signals notice before users do. Tuned on NFCorpus, tested on six datasets it never saw.
           </p>
           <Monitor levels={summary.levels} examples={summary.examples.slice(0, 3)} />
           <p className="note">
@@ -120,7 +123,7 @@ export default function Page() {
         <Reveal as="section" className="section" id="replay" aria-labelledby="replay-title">
           <h2 id="replay-title">Watch a monitor through a failure</h2>
           <p className="section__lead">
-            A replay of the frozen held-out run. Each bar is one window of 100 questions from a
+            A replay of the frozen held-out runs. Each bar is one window of 100 questions from a
             deployment, first 20 clean, then 20 after something changes. Pick a failure or a
             harmless change, press play, and see which checks fire and whether the damage was real.
           </p>
@@ -189,7 +192,7 @@ export default function Page() {
               </div>
               <div>
                 <h3>Datasets</h3>
-                <p>NFCorpus (3,633 medical abstracts) for all tuning. SciFact (5,183 abstracts) and FiQA (57,638 forum posts) were held out until one frozen run.</p>
+                <p>NFCorpus (3,633 medical abstracts) for all tuning. SciFact (5,183 abstracts) and FiQA (57,638 forum posts) were held out until one frozen run. Four more domains came later, each in its own frozen run: ArguAna debate arguments, SciDocs papers, and the Android and Programmers forums of CQADupStack.</p>
               </div>
               <div>
                 <h3>What counts as harm</h3>
@@ -240,7 +243,50 @@ export default function Page() {
             moves the wrong way. Alarm thresholds are each deployment’s 95th percentile of the other
             deployments’ clean windows. Off-topic documents did no measurable harm on either held-out
             set, so they have no column. From <code>results/final.parquet</code>, run{" "}
-            <code>{heldout.run_id}</code>.
+            <code>{heldout.runs.scifact}</code>.
+          </p>
+
+          <h3 className="subhead">Four more domains</h3>
+          <p className="section__lead">
+            The same checks on debate arguments, scientific papers and two technical Q&amp;A forums,
+            each frozen and run once. Each cell is AUROC for the stalled bge-small upgrade, then for
+            skipped normalization.
+          </p>
+          <div className="table-wrap">
+            <table className="table table--results">
+              <thead>
+                <tr>
+                  <th scope="col">Check</th>
+                  {EXTRA.map(([d, name]) => <th key={d} scope="col">{name}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {checks.map(([id, name]) => (
+                  <tr key={id}>
+                    <td><span className="table__name">{name}</span></td>
+                    {EXTRA.map(([d]) => {
+                      const a = heldout.datasets[d].auroc[id];
+                      const [f1, f5] = [a.F1_partial_upgrade_bge, a.F5_index_no_normalize];
+                      return (
+                        <td key={d} className="num">
+                          <span className={tone(f1)}>{auc(f1)}</span> / <span className={tone(f5)}>{auc(f5)}</span>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="note">
+            The pattern held: the top score caught the stalled upgrade and pointed the wrong way on
+            skipped normalization, and KS caught the reverse. Two things did not hold. The finished
+            upgrade to bge-small, harmless everywhere else, made both forums worse (harmful in{" "}
+            {pc(swapHarm("cqadupstack_android"))} of Android windows and {pc(swapHarm("cqadupstack_programmers"))} of
+            Programmers windows). And on SciDocs the top-score check raised false alarms on{" "}
+            {pc(heldout.datasets.scidocs.alarms.qpp_max.clean)} of clean windows, against{" "}
+            {pc(heldout.datasets.arguana.alarms.qpp_max.clean)}–{pc(heldout.datasets.cqadupstack_android.alarms.qpp_max.clean)} on
+            the other three. These sets have no training split, so canaries come from 200 test questions set aside and never scored.
           </p>
         </Reveal>
 

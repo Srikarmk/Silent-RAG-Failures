@@ -29,7 +29,7 @@ Production systems don't have relevance labels, so you can't just track nDCG. Te
 **What we released**
 
 1. An open-source benchmark (`python -m silent_rag.run`) that injects retrieval failures at controlled severity and scores label-free detectors against the real nDCG@10 damage
-2. Held-out results on SciFact and FiQA: which check catches which failure, how early, and how often it alarms on harmless changes. They are summarized [below](#held-out-results) and in full in the [monitoring guide](docs/monitoring_guide.md)
+2. Held-out results on SciFact and FiQA, then on four more domains: which check catches which failure, how early, and how often it alarms on harmless changes. They are summarized [below](#held-out-results) and in full in the [monitoring guide](docs/monitoring_guide.md)
 3. [`silent-rag-monitor`](#monitoring-your-own-system), a small CLI that runs the cheap checks on your own retrieval logs
 4. A [project page](https://srikarmk.github.io/Silent-RAG-Failures/) that replays real windows from the held-out run, so you can watch each check react to each failure
 
@@ -107,9 +107,13 @@ We'll also report how big an nDCG@10 drop the common "PSI > 0.25" rule of thumb 
 | NFCorpus | 3,633 medical documents | Development. All detector tuning happens here |
 | SciFact | 5,183 scientific abstracts | Held-out evaluation |
 | FiQA | 57,638 financial forum posts | Held-out evaluation |
+| ArguAna | 7,376 debate arguments | Extra held-out evaluation |
+| SciDocs | 25,657 scientific papers | Extra held-out evaluation |
+| CQADupStack Android | 22,998 Q&A forum posts | Extra held-out evaluation |
+| CQADupStack Programmers | 32,176 Q&A forum posts | Extra held-out evaluation |
 | MLDR | long documents | Chunking change (F3), development only |
 
-SciFact and FiQA are never used for tuning, so the final numbers show how well the detectors generalize to data they haven't seen.
+The six held-out sets are never used for tuning, so the final numbers show how well the detectors generalize to data they haven't seen. The four extra domains were added after the SciFact and FiQA run, with new data loaders and nothing else changed (tags `final-v2`, `final-v3`). ArguAna's own 1,298 query documents are dropped from its corpus, and its off-topic documents come from NFCorpus instead of ArguAna. These sets have no training split, so 200 test questions are set aside for canaries and never scored.
 
 ## Held-out results
 
@@ -123,6 +127,20 @@ Final run `c287e006fdc2` ([#29](https://github.com/Srikarmk/Silent-RAG-Failures/
 | `canary` | 0.86–0.90 | 0.83–0.87 | 0.88–0.93 | 100% |
 
 So no single check is enough. `qpp_max` is free and catches a stalled upgrade but reads missing normalization backwards, because unnormalized vectors raise scores; a KS test on the same scores catches that one. Off-topic documents (F2) did no measurable harm on the held-out sets, and no score-based check saw them on NFCorpus. Thresholds, false alarms, costs and the reasoning behind each recommendation are in the [monitoring guide](docs/monitoring_guide.md), and the [project page](https://srikarmk.github.io/Silent-RAG-Failures/#replay) replays the windows behind these numbers.
+
+### Four more domains
+
+The same setup on ArguAna, SciDocs and the Android and Programmers forums of CQADupStack, one frozen run per dataset (`configs/final_<dataset>.yaml`). Range over the four:
+
+| Check | F1 upgrade stalls (bge-small) | F1 (all-MiniLM) | F5 index without normalization | Alarms on a finished upgrade to bge-small |
+|---|---|---|---|---|
+| `qpp_max` | 0.91–0.95 | 0.92–0.97 | 0.02–0.13 (backwards) | 0% |
+| `combined_scores` | 0.90–0.96 | 0.87–0.96 | 0.07–0.17 (backwards) | 0% |
+| `ks_top1` | 0.60–0.69 | 0.62–0.70 | 1.00 | 100% |
+| `re_embed` | 0.88–0.91 | 0.83–0.86 | 0.29–0.31 | 100% |
+| `canary` | 0.87–0.93 | 0.86–0.90 | 0.93–0.96 | 100% |
+
+The pattern held on all four. Two things did not. The finished upgrade to bge-small, which improved retrieval everywhere else, made both forums worse (mean nDCG@10 drop 0.034 on Android and 0.012 on Programmers, harmful in 22 and 6 of 60 windows), so a model that is better on average can still be worse for a given collection. And calibration was uneven: `qpp_max` raised false alarms on 7–10% of clean windows on ArguAna and the two forums but 32% on SciDocs. F2 again did no measurable harm.
 
 ### Baseline and window size
 
@@ -215,12 +233,13 @@ python -m silent_rag.run --list                                # registered fail
 python -m silent_rag.run --config configs/smoke.yaml           # end-to-end check, a few minutes on a laptop CPU, plus first-time downloads
 python -m silent_rag.run --config configs/dev.yaml             # development run, NFCorpus only
 python -m silent_rag.run --config configs/final.yaml --final   # held-out run, SciFact + FiQA
+python -m silent_rag.run --config configs/final_scidocs.yaml --final   # one extra domain; also arguana, cqadupstack_android, cqadupstack_programmers
 python -m silent_rag.eval.report results/dev.parquet           # the tables, as Markdown
 ```
 
 `configs/dev.yaml` took 26 minutes from a fresh clone with empty caches (M5 Pro, CPU), downloads included. The report prints, for each `min_drop` (0, 0.02 and 0.06 by default, recomputed from the table): how often each condition is harmful, AUROC for every detector and failure with 95% seed CIs, and each detector's false alarms on clean windows and the negative controls, with the earliest detected severity, at a threshold set for 5% false alarms on clean windows. That threshold is set leave-one-seed-out, so each seed is scored against the other seeds' clean windows; the table gives the mean over seeds and the worst seed. `--out report.md` writes it to a file. CI runs `configs/smoke.yaml` and the report on every pull request, on a fresh Ubuntu machine; on a pull request a failure there (usually a Hub download) is a warning, on main it fails.
 
-Datasets (`nfcorpus`, `scifact`, `fiqa`) download from the Hugging Face Hub at pinned revisions. Corpus embeddings are cached under `cache/embeddings/` (or `$SILENT_RAG_CACHE/embeddings/`), keyed on the model, its revision, the settings that change the vectors and the corpus text itself, so only the first run of a setup embeds the corpus. The runner refuses SciFact and FiQA unless `--final` is passed.
+Datasets (`nfcorpus`, `scifact`, `fiqa`, `arguana`, `scidocs`, `cqadupstack_android`, `cqadupstack_programmers`) download from the Hugging Face Hub at pinned revisions. Corpus embeddings are cached under `cache/embeddings/` (or `$SILENT_RAG_CACHE/embeddings/`), keyed on the model, its revision, the settings that change the vectors and the corpus text itself, so only the first run of a setup embeds the corpus. The runner refuses every held-out set unless `--final` is passed.
 
 **Output.** One parquet file, `results/<config name>.parquet` (or `--out`), with one row per dataset × failure × severity × trial × detector:
 
@@ -328,7 +347,7 @@ silent-rag-monitor check --log today.jsonl --baseline baseline.json   # exits 1 
 
 `fit` uses half the baseline as the reference and the other half to set each alarm threshold, so that 5% of clean windows of 100 queries alarm. Give it at least 1,000 queries. `check` cuts the new log into consecutive windows of 100 and reports which checks alarm, how far the mean top-1 score moved, and what the benchmark saw behind that pattern. `--json` gives the same as JSON, and the exit code (0 quiet, 1 alarm, 2 bad input) lets you run it from cron or CI.
 
-The default checks are `qpp_max`, `ks_top1` and `psi_mean10`. `qpp_max` caught partial model upgrades best (AUROC 0.92 to 0.96 held out) but only sees scores falling. The other two caught every harmful window of missing normalization, which raises scores. `--checks` picks others, and `silent-rag-monitor checks` lists them.
+The default checks are `qpp_max`, `ks_top1` and `psi_mean10`. `qpp_max` caught partial model upgrades best (AUROC 0.91 to 0.97 on six held-out sets) but only sees scores falling. The other two caught every harmful window of missing normalization, which raises scores. `--checks` picks others, and `silent-rag-monitor checks` lists them.
 
 An alarm means the scores look different from your baseline, not that answers got worse. A full, intended model switch and a change in what users ask set the checks off too. Treat an alarm as the cue to look at a sample of queries or run a quality check, and refit the baseline after any intended change to the model, the index or k.
 
@@ -363,7 +382,7 @@ src/silent_rag/
   run.py              experiment runner
   monitor.py          silent-rag-monitor: the cheap checks on your own logs
   monitor_demo.py     its NFCorpus demo
-configs/              dev.yaml (NFCorpus), final.yaml (held-out)
+configs/              dev.yaml (NFCorpus), final.yaml (held-out), final_<dataset>.yaml (extra domains)
 experiments/          one-off analyses (baseline CIs, window size, truncation)
 notebooks/            exploration only
 site/                 project page (Next.js static export), deployed to GitHub Pages on push to main

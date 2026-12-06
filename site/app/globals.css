@@ -95,6 +95,7 @@ input[type=range] { flex: 1; accent-color: var(--accent); height: 28px; cursor: 
 .section { padding-top: var(--section); display: grid; gap: 16px; align-content: start; }
 .section h2 { font-size: clamp(24px, 2.4vw, 30px); line-height: 1.2; letter-spacing: -0.02em; }
 .section h3 { font-size: 16px; }
+.section h3.subhead { font-size: 20px; margin: 56px 0 12px; }
 .section__lead { color: var(--ink-2); max-width: 40em; margin-bottom: 16px; }
 .split { grid-template-columns: 5fr 7fr; gap: 48px; align-items: center; }
 .split__text { display: grid; gap: 16px; align-content: start; }
