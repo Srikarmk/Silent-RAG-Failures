@@ -1,8 +1,7 @@
-# Extra held-out evaluation: the final run's setup (configs/final.yaml, #29) unchanged, on
-# four more BEIR sets from other domains. Needs --final:
-#   python -m silent_rag.run --config configs/final_extra.yaml --final
-# ArguAna is the F2 distractor source here, so ArguAna itself runs from final_arguana.yaml.
-datasets: [scidocs, cqadupstack_android, cqadupstack_programmers]
+# Extra held-out evaluation on scidocs: the final run's setup (configs/final.yaml, #29)
+# unchanged. One dataset per config so the three run in parallel. Needs --final:
+#   python -m silent_rag.run --config configs/final_scidocs.yaml --final
+datasets: [scidocs]
 model: sentence-transformers/multi-qa-MiniLM-L6-cos-v1
 retriever:
   revision: b207367332321f8e44f96e224ef15bc607f4dbf0
