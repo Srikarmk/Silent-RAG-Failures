@@ -3,12 +3,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { asset } from "@/lib/format";
 
-// Replays real windows from the frozen held-out run (results/final.parquet, #29): one
+// Replays real windows from the frozen held-out runs (#29 and the extra domains): one
 // deployment's 20 clean windows, then 20 windows after something changes. Every score,
 // threshold and nDCG@10 drop is the run's own; nothing here is simulated in the browser.
 
 const BEFORE = 20;
-const DATASETS = [["scifact", "SciFact"], ["fiqa", "FiQA"]];
+const DATASETS = [["scifact", "SciFact"], ["fiqa", "FiQA"], ["scidocs", "SciDocs"], ["arguana", "ArguAna"],
+  ["cqadupstack_android", "Android Q&A"], ["cqadupstack_programmers", "Programmers Q&A"]];
 const DETECTORS = {
   qpp_max: "Top score fell (qpp_max)",
   ks_top1: "KS test on top scores",
@@ -20,8 +21,8 @@ const EVENTS = [
   { id: "F1_partial_upgrade_bge", name: "Embedding upgrade stalls partway", detail: "part of the index re-embedded with bge-small; questions stay on the old model", harmful: true, sev: "0.5" },
   { id: "F5_index_no_normalize", name: "New documents skip normalization", detail: "part of the index built without the model’s normalization step", harmful: true, sev: "0.1" },
   { id: "F1_partial_upgrade_minilm", name: "Upgrade stalls, similar model", detail: "part of the index re-embedded with all-MiniLM, a close relative", harmful: true, sev: "0.5" },
-  { id: "F2_distractors_arguana", name: "Off-topic documents loaded", detail: "unrelated ArguAna passages added to the collection", harmful: true, sev: "0.15" },
-  { id: "H_full_swap_bge", name: "Finished model upgrade", detail: "documents and questions both moved to bge-small; retrieval improves", harmful: false, sev: "1" },
+  { id: "F2_distractors", name: "Off-topic documents loaded", detail: "unrelated documents from another collection added (ArguAna debate arguments; NFCorpus abstracts on ArguAna)", harmful: true, sev: "0.15" },
+  { id: "H_full_swap_bge", name: "Finished model upgrade", detail: "documents and questions both moved to bge-small; retrieval improves, except on the two Q&A forums, where it got worse", harmful: false, sev: "1" },
   { id: "H_query_topic_shift", name: "Users ask about new topics", detail: "traffic moves to one topic cluster; the index is unchanged", harmful: false, sev: "0.9" },
   { id: "H_mixed_truncation_512", name: "Some documents re-embedded longer", detail: "part of the index re-embedded at 512 tokens instead of 256", harmful: false, sev: "0.5" },
 ];
@@ -144,7 +145,7 @@ export default function Replay() {
           <div className="replay__group">
             <span className="label">Held-out dataset</span>
             <div className="tabs" role="tablist" aria-label="Dataset">
-              {DATASETS.map(([id, name]) => (
+              {DATASETS.filter(([id]) => data.datasets[id]).map(([id, name]) => (
                 <button key={id} type="button" role="tab" aria-selected={id === ds} onClick={() => pick(() => setDs(id))}>{name}</button>
               ))}
             </div>

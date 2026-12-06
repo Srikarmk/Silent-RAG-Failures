@@ -1,6 +1,6 @@
 # Builds the held-out results and the monitor replay for the project page from the frozen
-# final run (#29). Usage, from the repo root:
-#   python site/scripts/make_results.py results/final.parquet
+# final run (#29) and the extra held-out runs on other domains. Usage, from the repo root:
+#   python site/scripts/make_results.py results/final.parquet results/final_extra.parquet results/final_arguana.parquet
 # Writes site/data/heldout.json (bundled into the page) and site/public/data/replay.json
 # (fetched by the browser when the replay first plays).
 #
@@ -24,7 +24,8 @@ SITE = Path(__file__).resolve().parents[1]
 TABLE_DETECTORS = ["qpp_max", "ks_top1", "psi_mean10", "combined_scores", "canary", "re_embed",
                    "domain_classifier_retrieved_docs"]
 REPLAY_DETECTORS = ["qpp_max", "ks_top1", "psi_mean10", "re_embed", "canary"]
-FAILURES = ["F1_partial_upgrade_bge", "F1_partial_upgrade_minilm", "F5_index_no_normalize", "F2_distractors_arguana"]
+# F2's label names its distractor source (ArguAna, or NFCorpus on ArguAna itself); merged here
+FAILURES = ["F1_partial_upgrade_bge", "F1_partial_upgrade_minilm", "F5_index_no_normalize", "F2_distractors"]
 CONTROLS = ["H_full_swap_bge", "H_full_swap_minilm", "H_mixed_truncation_512", "H_query_topic_shift", "H_query_no_normalize"]
 
 
@@ -32,13 +33,28 @@ def r3(x):
     return None if x is None or (isinstance(x, float) and np.isnan(x)) else round(float(x), 3)
 
 
-def main(path: str) -> None:
-    df = relabel(pd.read_parquet(path), MIN_DROP)
-    if df.run_id.nunique() != 1:
-        raise SystemExit("expected one run")
-    heldout = {"run_id": df.run_id.iloc[0], "min_drop": MIN_DROP, "seeds": int(df.seed.nunique()),
-               "trials": int(df.trial.nunique()), "window": int(df.window_size.iloc[0]), "datasets": {}}
-    replay = {"run_id": df.run_id.iloc[0], "min_drop": MIN_DROP, "detectors": REPLAY_DETECTORS, "datasets": {}}
+def read(paths: list[str]) -> pd.DataFrame:
+    parts = []
+    for p in paths:
+        d = pd.read_parquet(p)
+        if d.run_id.nunique() != 1:
+            raise SystemExit(f"{p}: expected one run")
+        parts.append(d)
+    df = pd.concat(parts, ignore_index=True)
+    if df.groupby("dataset").run_id.nunique().max() > 1:
+        raise SystemExit("a dataset appears in more than one run")
+    if df.window_size.nunique() != 1 or df.seed.nunique() != 3 or df.trial.nunique() != 20:
+        raise SystemExit("runs differ in window size, seeds or trials")
+    df["failure"] = df.failure.where(~df.failure.str.startswith("F2_distractors"), "F2_distractors")
+    return relabel(df, MIN_DROP)
+
+
+def main(paths: list[str]) -> None:
+    df = read(paths)
+    heldout = {"runs": {ds: d.run_id.iloc[0] for ds, d in df.groupby("dataset")}, "min_drop": MIN_DROP,
+               "seeds": int(df.seed.nunique()), "trials": int(df.trial.nunique()),
+               "window": int(df.window_size.iloc[0]), "datasets": {}}
+    replay = {"min_drop": MIN_DROP, "detectors": REPLAY_DETECTORS, "datasets": {}}
 
     for ds, d in df.groupby("dataset"):
         one = d[d.detector.eq("qpp_max")]
@@ -95,4 +111,4 @@ def main(path: str) -> None:
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else "results/final.parquet")
+    main(sys.argv[1:] or ["results/final.parquet"])

@@ -2,11 +2,11 @@
 
 A practical guide for teams running RAG: what to watch, which check catches which failure, where to set the alarm, and what each check costs. Short on purpose.
 
-> Numbers marked *dev* are from NFCorpus (or MLDR for F3). The rest are held-out results on SciFact and FiQA from the final run (#29). Work done after the freeze is dev only and says so.
+> Numbers marked *dev* are from NFCorpus (or MLDR for F3). The rest are held-out results on SciFact and FiQA from the final run (#29), plus four more domains run the same way later (see "On four more domains"). Work done after the freeze is dev only and says so.
 
 ## In short
 
-- **Watch the top retrieval score (`qpp_max`) all the time.** It is free, and on the held-out sets it caught a half-finished embedding upgrade with an AUROC of 0.92–0.96.
+- **Watch the top retrieval score (`qpp_max`) all the time.** It is free, and on six held-out sets it caught a half-finished upgrade to bge-small with an AUROC of 0.91–0.96.
 - **Pair it with a KS or PSI test on the same scores.** `qpp_max` only alarms when scores fall. The KS test caught every harmful window of an index built partly without normalization, which `qpp_max` ranked backwards.
 - **Run the re-embedding check after every re-indexing job, not continuously.** It catches a stalled upgrade from 10% of the index, but it fires on every model change, good or bad.
 - **Treat any drift alarm as "something changed",** and confirm it with a relevance check before acting.
@@ -14,10 +14,10 @@ A practical guide for teams running RAG: what to watch, which check catches whic
 - **Validate content before it enters the index, and delete old versions when you update a document.** No score-based check saw off-topic documents. Stale copies left beside their updates did real damage, and only the score-gap checks saw them.
 
 **Limitations.** Read every number in this guide with these in mind:
-- **Three small public datasets.** We tuned on NFCorpus and tested on SciFact and FiQA: 3.6k to 57k documents, all English, all short (abstracts and forum posts; F3 used MLDR). A production index can behave differently.
+- **Small public datasets.** We tuned on NFCorpus and tested on SciFact and FiQA, then on ArguAna, SciDocs and two CQADupStack forums: 3.6k to 57k documents, all English, all short (abstracts, arguments and forum posts; F3 used MLDR). The four extra domains were added after the first held-out run was read. A production index can behave differently.
 - **Injected failures, not real incidents.** We simulated each failure at fixed severities. Real ones can be messier or combine.
 - **One setup.** One retriever model, windows of 100 queries, top 10 results. Thresholds and raw scores don't carry over to another model, index or window size, so each team has to calibrate on its own traffic.
-- **False alarms are real and uneven.** Thresholds set for 5% false alarms on other seeds gave 5–10% on average on NFCorpus, but `qpp_max` gave 25% on SciFact, up to 75% on an unlucky seed, and every check alarmed on some harmless changes.
+- **False alarms are real and uneven.** Thresholds set for 5% false alarms on other seeds gave 5–10% on average on NFCorpus, but `qpp_max` gave 25% on SciFact (up to 75% on an unlucky seed) and 32% on SciDocs, and every check alarmed on some harmless changes.
 - **Gaps.** Questions outside the corpus (F4) weren't tested, no cheap check catches off-topic documents (F2), and stale copies (F2) were only tested on NFCorpus with synthetic edits.
 
 ## The failures, and the changes that aren't failures
@@ -70,6 +70,24 @@ What the table says:
 - No single check covers every failure. `qpp_max` and a KS test together catch F1, F3 and F5.
 - The checks that compare vectors or results (`re_embed`, `canary`, the classifiers) alarm on every model change, so they confirm a migration and shouldn't page anyone on their own.
 - Nothing cheap catches off-topic documents (F2), and on the held-out sets they did no measurable harm at the severities we could test. Stale copies of documents are the exception: the gap checks catch them (*dev*, #11).
+
+### On four more domains
+
+After the first held-out run we froze the same setup again and ran it once on each of ArguAna (debate arguments), SciDocs (scientific papers) and the Android and Programmers forums of CQADupStack (tags `final-v2`, `final-v3`). Only the data loaders were new. ArguAna takes its off-topic documents from NFCorpus, and since these sets have no training split, `canary` draws from 200 test questions set aside and never scored. AUROC, range over the four:
+
+| Check | F1 upgrade stalls (bge-small) | F1 (all-MiniLM) | F5 missing normalization | Alarms on a switch to bge-small | Clean false alarms |
+|---|---|---|---|---|---|
+| `qpp_max` | **0.91–0.95** | **0.92–0.97** | 0.02–0.13 (backwards) | 0% | 7–32% |
+| `ks_top1` | 0.60–0.69 | 0.62–0.70 | **1.00** | 100% | 7–23% |
+| `psi_mean10` | 0.64–0.71 | 0.62–0.69 | **0.96–1.00** | 100% | 7–22% |
+| `combined_scores` | **0.90–0.96** | **0.87–0.96** | 0.07–0.17 (backwards) | 0% | 8–13% |
+| `canary` | **0.87–0.93** | **0.86–0.90** | **0.93–0.96** | 100% | 0% |
+| `re_embed` | **0.88–0.91** | **0.83–0.86** | 0.29–0.31 | 100% | 0% |
+
+The ranking carried over: the top score catches a stalled upgrade and reads missing normalization backwards, and KS catches every harmful F5 window. Off-topic documents again did no measurable harm. Two results differ from SciFact and FiQA:
+
+- **A finished upgrade can still hurt.** Moving documents and questions together to bge-small improved retrieval on ArguAna and SciDocs but made both forums worse: a mean nDCG@10 drop of 0.034 on Android (harmful in 22 of 60 windows) and 0.012 on Programmers (6 of 60). Test a planned model change on your own collection, with labels, before trusting it.
+- **Calibration depends on the collection.** `qpp_max` false-alarmed on 7–10% of clean windows on ArguAna and the forums, but 32% on SciDocs. This is one more reason to set thresholds from each deployment's own clean windows.
 
 ## Score detectors, QPP, canaries, LLM judge, and the PSI rule
 
