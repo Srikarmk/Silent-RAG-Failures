@@ -231,7 +231,13 @@ def test_burn_in_twice_starts_from_the_fit_thresholds():
 def test_burn_in_warns_when_the_burn_in_already_alarms():
     m = fresh()
     warnings = m.burn_in(scores(1000, shift=-0.08, seed=10))
-    assert warnings and "already alarm" in warnings[0]
+    assert warnings and "most burn-in windows already alarm" in warnings[0] and "qpp_max" in warnings[0]
+
+
+def test_a_clean_burn_in_does_not_warn():
+    # a few windows over a 5% threshold is normal; only a shifted level should warn
+    m = fresh()
+    assert all(m.burn_in(scores(1000, seed=s)) == [] for s in range(30, 50))
 
 
 def test_burn_in_refuses_too_little_traffic():

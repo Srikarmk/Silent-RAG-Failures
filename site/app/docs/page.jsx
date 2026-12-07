@@ -162,7 +162,7 @@ log.write(json.dumps({"query_id": qid, "scores": [h.score for h in hits]}) + "\\
               median of the check on those windows plus the distance from the median to the threshold
               that <code>fit</code> found. <code>--windows</code> sets how many (default 10, minimum 5),
               and <code>--out</code> writes a new file instead of updating the baseline. Running it again
-              starts from the fit thresholds. It warns if any burn-in window already alarms. Why and when
+              starts from the fit thresholds. It warns if most burn-in windows already alarm on a check, the sign the burn-in wasn’t clean; a few alarms among 10 windows are normal. Why and when
               to use it is under <a href="#thresholds">Thresholds and burn-in</a>.
             </p>
 
@@ -263,7 +263,7 @@ w = m.check_window(last_100_queries_scores)`}</Code>
             <p className="callout">
               <b>The burn-in has to be clean.</b> A failure already under way during those windows raises
               the level and hides itself. Run it right after a deploy you have checked, and confirm it
-              with a relevance check. <code>burnin</code> warns if any burn-in window already alarms.
+              with a relevance check. <code>burnin</code> warns if most burn-in windows already alarm on a check.
             </p>
             <p>
               Refit after any intended change to the model, the index, k or the window size. A threshold
