@@ -71,6 +71,9 @@ NFCorpus result survives a different domain (finance forum posts), a corpus 16×
 short documents, and sparse qrels. If a model's result matches NFCorpus here, it is not an
 artefact of NFCorpus. If it differs, the corpus decides that result, not the model. Short
 documents matter most for F5_index_no_normalize, whose damage comes from vector length.
+A note on the truncation control: most FiQA posts are under 256 tokens, so re-encoding them
+at 512 (H_mixed_truncation_512) changes few rows. A near-zero effect of that control on FiQA
+is expected and is not a finding; it only says the control barely touched the index.
 
 **scifact_bge_s, scifact_gte_s, scifact_mqa_mpnet**: biomedical claims with about one relevant
 document each, so harmful labels are noisier than on NFCorpus. bge vs gte checks the pooling
@@ -132,8 +135,8 @@ tuning: no threshold, weight, severity or setting in this repo may be chosen fro
    The cluster checkout stays on that commit for the whole batch.
 2. Login node (has internet): `predownload.py` fetches the models and datasets, then checks
    every config offline.
-3. Test stage: warm-up and one benchmark task for nfc_mqa_l6 only. The exact commands will be
-   in the test plan below (step 5).
+3. Test stage: warm-up and one benchmark task for nfc_mqa_l6 only. Only after it passes does
+   anything else get submitted.
 4. Warm-up phase 1: the clean corpora, one encode per (dataset, baseline).
 5. Warm-up phase 2, after phase 1 succeeds (`afterok`): the other encodes, one per unique
    (dataset, model, kind): F1 replacements, un-normalised index, 512-token re-encode.
@@ -144,3 +147,154 @@ tuning: no threshold, weight, severity or setting in this repo may be chosen fro
 8. Merge, once all three seeds of an experiment are in: `run --merge` for NFCorpus, and
    `run --final --merge` for SciFact/FiQA, which also merges the parts' sidecars. Copy the
    results off /scratch, which is purged.
+
+The exact commands are in the next section.
+
+## How to run on Explorer
+
+Files:
+
+| file | what it does |
+|---|---|
+| `predownload.py` | login node: fetches the models and datasets, then checks every config offline |
+| `warmup.py`, `warmup.sbatch` | one array task per unique encode, in two phases; encoding only |
+| `run_array.sbatch` | one task per (config, seed); `--final` for `configs/cluster_ext/` |
+| `merge.sh` | merges each experiment's three seed parts |
+
+Where things go:
+- The clone and the venv live in `$HOME`, which persists. Results (`results/cluster/`) and
+  logs (`logs/`) are written inside the clone.
+- The Hugging Face cache (`HF_HOME`) and the embedding cache (`SILENT_RAG_CACHE`) live under
+  `/scratch/$USER/silent-rag`. The job scripts set both, plus `HF_HUB_OFFLINE=1`,
+  `HF_DATASETS_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1` and one thread per process
+  (`OMP_NUM_THREADS=1`, `MKL_NUM_THREADS=1`, `OPENBLAS_NUM_THREADS=1`).
+- Every job logs its commit, tag, host, start and end time, and elapsed seconds.
+
+Run every block from the clone's root.
+
+### 0. Tag (laptop, once the branch is committed)
+
+```bash
+git tag -a final-v2 -m "Extension after final-v1: other baseline models on SciFact/FiQA; exploratory, not used for tuning."
+git push origin final-v2
+```
+
+### 1. Clone at the tag (Explorer login node)
+
+```bash
+git clone --branch final-v2 https://github.com/Srikarmk/Silent-RAG-Failures.git ~/Silent-RAG-Failures
+cd ~/Silent-RAG-Failures
+git describe --tags --exact-match    # must print final-v2
+mkdir -p logs
+```
+
+### 2. Virtual environment
+
+```bash
+module avail python                  # pick a Python >= 3.10, then use its name below
+module load python/3.12
+export SRAG_MODULE=python/3.12       # the job scripts load the same module
+python -m venv ~/venvs/silent-rag    # the job scripts default to this path (override: SRAG_VENV)
+source ~/venvs/silent-rag/bin/activate
+pip install --upgrade pip
+pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
+pip install -r requirements-lock.txt
+pip install -e . --no-deps
+```
+
+### 3. Download and check offline (login node, needs internet)
+
+```bash
+export HF_HOME=/scratch/$USER/silent-rag/hf
+export SILENT_RAG_CACHE=/scratch/$USER/silent-rag/cache
+mkdir -p "$HF_HOME" "$SILENT_RAG_CACHE"
+OMP_NUM_THREADS=1 python experiments/cluster/predownload.py    # must end with "offline check passed"
+```
+
+### 4. Test: warm-up and one task for nfc_mqa_l6, seed 10
+
+Warm up nfc_mqa_l6's encodes only (phase 1: 1 task; phase 2: 6 tasks):
+
+```bash
+N1=$(python experiments/cluster/warmup.py --count 1 --only nfc_mqa_l6)
+J1=$(sbatch --parsable --array=0-$((N1-1)) experiments/cluster/warmup.sbatch 1 nfc_mqa_l6)
+N2=$(python experiments/cluster/warmup.py --count 2 --only nfc_mqa_l6)
+J2=$(sbatch --parsable --dependency=afterok:$J1 --array=0-$((N2-1)) experiments/cluster/warmup.sbatch 2 nfc_mqa_l6)
+```
+
+When both have finished, make the cache read-only and run one benchmark task:
+
+```bash
+sacct -j $J1,$J2 --format=JobID,State,Elapsed,MaxRSS
+grep -h "new cache files" logs/warmup_${J1}_*.out logs/warmup_${J2}_*.out
+chmod -R a-w "$SILENT_RAG_CACHE/embeddings"
+JT=$(sbatch --parsable --array=0 --time=3:00:00 experiments/cluster/run_array.sbatch \
+       experiments/cluster/configs/nfc_mqa_l6.yaml 10)
+```
+
+When it has finished, check it:
+
+```bash
+sacct -j $JT --format=JobID,State,Elapsed,MaxRSS
+head -n 3 logs/bench_${JT}_0.out; tail -n 2 logs/bench_${JT}_0.out
+python - <<'EOF'
+import pandas as pd
+df = pd.read_parquet("results/cluster/parts/nfc_mqa_l6/seed10.parquet")
+windows = df.groupby(["failure", "severity", "trial"]).ngroups
+print(f"{len(df)} rows (expect 22400), {windows} windows (expect 1400), "
+      f"{df.detector.nunique()} detectors (expect 16), seeds {sorted(df.seed.unique())}, "
+      f"run_ids {list(df.run_id.unique())}")
+print(df.groupby("detector").cost_s.median().sort_values().tail(4).to_string())
+EOF
+```
+
+The test passes if all of these hold:
+- the job is COMPLETED, with no "Permission denied" in the log. The cache was read-only, so a
+  missed entry would have failed the task.
+- 22,400 rows, 1,400 windows, 16 detectors, seed 10, one run_id.
+- the log shows the final-v2 commit and the host.
+- elapsed time is near the estimate (1.1 h; 0.5–2 h is fine), and re_embed's median cost_s is
+  near 2.6 s. If either is far off, rescale the hours in the table, and `--time` if needed,
+  before the full run.
+
+Then move the test part aside, so the full array writes that seed fresh:
+
+```bash
+mkdir -p results/cluster/test
+mv results/cluster/parts/nfc_mqa_l6/seed10.parquet results/cluster/test/
+```
+
+### 5. Full run: warm-up → read-only cache → array → merge
+
+One submission, chained with `afterok`. Entries cached in the test stage are hit, not
+re-encoded.
+
+```bash
+chmod -R u+w "$SILENT_RAG_CACHE/embeddings"
+N1=$(python experiments/cluster/warmup.py --count 1)
+J1=$(sbatch --parsable --array=0-$((N1-1))%50 experiments/cluster/warmup.sbatch 1)
+N2=$(python experiments/cluster/warmup.py --count 2)
+J2=$(sbatch --parsable --dependency=afterok:$J1 --array=0-$((N2-1))%50 experiments/cluster/warmup.sbatch 2)
+JC=$(sbatch --parsable --dependency=afterok:$J2 --partition=short --time=00:10:00 \
+       --output=logs/chmod_%j.out --wrap "chmod -R a-w $SILENT_RAG_CACHE/embeddings")
+JB=$(sbatch --parsable --dependency=afterok:$JC experiments/cluster/run_array.sbatch)
+JM=$(sbatch --parsable --dependency=afterok:$JB experiments/cluster/merge.sh)
+echo "warm-up $J1 $J2, chmod $JC, benchmark $JB, merge $JM"
+```
+
+Watch it with `squeue -u $USER` and `sacct -j $JB --format=JobID,State,Elapsed,MaxRSS`.
+
+If a benchmark task fails, the merge job never starts (DependencyNeverSatisfied). Fix the
+cause, resubmit only that index with `sbatch --array=<i> experiments/cluster/run_array.sbatch`,
+then merge by hand with `bash experiments/cluster/merge.sh`. merge.sh skips experiments that
+are already merged.
+
+### 6. Copy the results off the cluster
+
+The results and logs are in the clone. What is on /scratch (the HF and embedding caches) can
+be rebuilt and gets purged. From the laptop:
+
+```bash
+rsync -av <user>@login.explorer.northeastern.edu:Silent-RAG-Failures/results/cluster/ results/cluster/
+rsync -av <user>@login.explorer.northeastern.edu:Silent-RAG-Failures/logs/ results/cluster/logs/
+```

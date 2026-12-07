@@ -1,0 +1,68 @@
+# Extension after final-v1; exploratory, not used for tuning.
+# Cross-model benchmark, scifact_bge_s (experiments/cluster/README.md). Runs with --final
+# from tag final-v2, one part per seed (experiments/cluster/run_array.sbatch).
+# Question: with about one relevant document per claim, harmful labels are noisier than on
+# NFCorpus. Does the CLS-pooling result for F5_index_no_normalize survive sparse qrels? Read
+# it against scifact_gte_s, the same-size mean-pooled model on the same set. No
+# F5_query_cls_pooling (CLS for CLS changes nothing) and no query instruction.
+datasets: [scifact]
+model: BAAI/bge-small-en-v1.5
+retriever:
+  revision: 5c38ec7c405ec4b44b94cc5a9bb96e735b38267a
+  max_seq_length: 256  # every baseline at 256 tokens, no query prefix
+failures:
+  F1_partial_upgrade_mqa_minilm:
+    injector: F1_partial_upgrade
+    severities: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
+    alt_model: sentence-transformers/multi-qa-MiniLM-L6-cos-v1
+    alt_revision: b207367332321f8e44f96e224ef15bc607f4dbf0
+  F1_partial_upgrade_minilm:
+    injector: F1_partial_upgrade
+    severities: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
+    alt_model: sentence-transformers/all-MiniLM-L6-v2
+    alt_revision: 1110a243fdf4706b3f48f1d95db1a4f5529b4d41
+  F1_partial_upgrade_minilm_l12:
+    injector: F1_partial_upgrade
+    severities: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
+    alt_model: sentence-transformers/all-MiniLM-L12-v2
+    alt_revision: a50ef00143b4d5391434df20ae11632588ac25be
+  F1_partial_upgrade_gte:
+    injector: F1_partial_upgrade
+    severities: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
+    alt_model: thenlper/gte-small
+    alt_revision: 17e1f347d17fe144873b1201da91788898c639cd
+  F5_index_no_normalize:
+    injector: F5_index_no_normalize
+    severities: [0.01, 0.02, 0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
+  # negative controls (#9, #15, #72, #101), as in configs/final.yaml
+  H_mixed_truncation_512:
+    injector: H_mixed_truncation
+    severities: [0.1, 0.5, 0.9]
+    max_seq_length: 512
+  H_full_swap_mqa_minilm:
+    injector: H_full_swap
+    severities: [1.0]
+    alt_model: sentence-transformers/multi-qa-MiniLM-L6-cos-v1
+    alt_revision: b207367332321f8e44f96e224ef15bc607f4dbf0
+  H_full_swap_gte:
+    injector: H_full_swap
+    severities: [1.0]
+    alt_model: thenlper/gte-small
+    alt_revision: 17e1f347d17fe144873b1201da91788898c639cd
+  H_query_topic_shift:
+    injector: H_query_topic_shift
+    severities: [0.1, 0.5, 0.9]
+    n_topics: 5
+    topic: 0
+  H_query_no_normalize:
+    injector: H_query_no_normalize
+    severities: [0.1, 0.5, 0.9]
+# configs/final.yaml's 16 detectors
+detectors: [ks_top1, ks_gap, ks_mean10, ks_std10, psi_top1, psi_gap, psi_mean10, psi_std10,
+            qpp_max, qpp_nqc, qpp_gap, re_embed, domain_classifier_query, domain_classifier_retrieved_docs,
+            canary, combined_scores]
+window_size: 100
+min_drop: 0.02
+trials: 20
+# off the seeds combined_scores was fit on (0-6) and the thresholds were calibrated on
+seeds: [10, 11, 12]

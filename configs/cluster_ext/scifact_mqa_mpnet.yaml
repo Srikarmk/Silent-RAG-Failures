@@ -1,0 +1,59 @@
+# Extension after final-v1; exploratory, not used for tuning.
+# Cross-model benchmark, scifact_mqa_mpnet (experiments/cluster/README.md). Runs with --final
+# from tag final-v2, one part per seed (experiments/cluster/run_array.sbatch).
+# Question: does nfc_mqa_mpnet's size result (768-d baseline, F1 against 768-d replacements)
+# survive sparse qrels, about one relevant document per claim?
+datasets: [scifact]
+model: sentence-transformers/multi-qa-mpnet-base-cos-v1
+retriever:
+  revision: d51b22a1dfa8184e9258074e56e2875e50612dca
+  max_seq_length: 256  # every baseline at 256 tokens, no query prefix
+failures:
+  F1_partial_upgrade_all_mpnet:
+    injector: F1_partial_upgrade
+    severities: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
+    alt_model: sentence-transformers/all-mpnet-base-v2
+    alt_revision: e8c3b32edf5434bc2275fc9bab85f82640a19130
+  F1_partial_upgrade_bge_base:
+    injector: F1_partial_upgrade
+    severities: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
+    alt_model: BAAI/bge-base-en-v1.5
+    alt_revision: a5beb1e3e68b9ab74eb54cfd186867f64f240e1a
+  F5_index_no_normalize:
+    injector: F5_index_no_normalize
+    severities: [0.01, 0.02, 0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
+  F5_query_cls_pooling:
+    injector: F5_query_cls_pooling
+    severities: [0.1, 0.3, 0.5, 0.7, 0.9]
+  # negative controls (#9, #15, #72, #101), as in configs/final.yaml
+  H_mixed_truncation_512:
+    injector: H_mixed_truncation
+    severities: [0.1, 0.5, 0.9]
+    max_seq_length: 512
+  H_full_swap_all_mpnet:
+    injector: H_full_swap
+    severities: [1.0]
+    alt_model: sentence-transformers/all-mpnet-base-v2
+    alt_revision: e8c3b32edf5434bc2275fc9bab85f82640a19130
+  H_full_swap_bge_base:
+    injector: H_full_swap
+    severities: [1.0]
+    alt_model: BAAI/bge-base-en-v1.5
+    alt_revision: a5beb1e3e68b9ab74eb54cfd186867f64f240e1a
+  H_query_topic_shift:
+    injector: H_query_topic_shift
+    severities: [0.1, 0.5, 0.9]
+    n_topics: 5
+    topic: 0
+  H_query_no_normalize:
+    injector: H_query_no_normalize
+    severities: [0.1, 0.5, 0.9]
+# configs/final.yaml's 16 detectors
+detectors: [ks_top1, ks_gap, ks_mean10, ks_std10, psi_top1, psi_gap, psi_mean10, psi_std10,
+            qpp_max, qpp_nqc, qpp_gap, re_embed, domain_classifier_query, domain_classifier_retrieved_docs,
+            canary, combined_scores]
+window_size: 100
+min_drop: 0.02
+trials: 20
+# off the seeds combined_scores was fit on (0-6) and the thresholds were calibrated on
+seeds: [10, 11, 12]
