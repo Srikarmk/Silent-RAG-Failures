@@ -334,6 +334,9 @@ class Monitor:
     def burn_in(self, log, windows: int = BURN_IN_WINDOWS) -> list[str]:
         """Re-centre each threshold on the first `windows` windows of `log`, which must be clean.
 
+        Warns when most burn-in windows alarm on a check's fit threshold, the sign that the
+        burn-in itself was not clean.
+
         new threshold = median of the check on those windows + (fit threshold - median of the
         check on the fit's calibration windows). Running it again starts from the fit thresholds,
         not from the last burn-in. Returns warnings; the monitor is changed in place."""
@@ -351,12 +354,19 @@ class Monitor:
         results = self.check(Log(log.query_ids[:windows * self.window], log.scores[:windows * self.window],
                                  log.times[:windows * self.window]))
         warnings = []
-        before = [i for i, r in enumerate(results, 1)
-                  if any(r.scores[n] > fit_thresholds[n] for n in fit_thresholds)]
-        if before:
-            warnings.append(f"burn-in window(s) {', '.join(map(str, before))} already alarm on the fit thresholds. "
-                            "If something was wrong during the burn-in, the shifted thresholds will hide it; "
-                            "confirm these queries are healthy before trusting the result.")
+        # A few burn-in windows above a 5% threshold is normal (3 checks x 10 windows). The level is
+        # suspect when most of them are: then the median sits above the fit threshold, and re-centring
+        # on it would hide whatever raised it.
+        shifted = {}
+        for name, t in fit_thresholds.items():
+            above = sum(r.scores[name] > t for r in results)
+            if np.median([r.scores[name] for r in results]) > t:
+                shifted[name] = above
+        if shifted:
+            which = ", ".join(f"{n} ({k} of {windows} windows)" for n, k in shifted.items())
+            warnings.append(f"most burn-in windows already alarm on the fit thresholds: {which}. If something was "
+                            "wrong during the burn-in, the shifted thresholds will hide it; confirm these queries "
+                            "are healthy before trusting the result.")
         new = {}
         for name, t in fit_thresholds.items():
             level = float(np.median([r.scores[name] for r in results]))
