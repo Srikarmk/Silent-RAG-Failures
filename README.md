@@ -322,7 +322,19 @@ An `Observation` holds what a production system could log (query ids, texts and 
 
 ## Monitoring your own system
 
-`silent-rag-monitor` runs the benchmark's cheap checks on your own retrieval logs. It needs no relevance labels, no model and no API key. All it reads is the similarity scores of each query's top 10 results.
+`silent-rag-monitor` runs the benchmark's cheap checks on your own retrieval logs. It needs no relevance labels, no model and no API key. All it reads is the similarity scores of each query's top 10 results. Full docs, and a page that checks a log in your browser: [srikarmk.github.io/Silent-RAG-Failures/docs](https://srikarmk.github.io/Silent-RAG-Failures/docs/).
+
+**Install.** It's on [PyPI](https://pypi.org/project/silent-rag/). The plain install needs only numpy, pandas, SciPy and pyarrow:
+
+```bash
+pipx install silent-rag        # the CLI on your PATH; or pip install silent-rag in a venv
+```
+
+`demo` and the benchmark embed documents, so they need the `bench` extra (PyTorch, sentence-transformers, FAISS and the datasets library). faiss-cpu has no build for Python 3.15 yet, so install the extra on Python 3.10 to 3.14:
+
+```bash
+pipx install --python python3.13 "silent-rag[bench]"
+```
 
 **Try it first.** The demo builds logs from NFCorpus, breaks part of them on purpose, and prints what the monitor says next to what really happened to nDCG@10. It downloads about 180 MB the first time.
 
@@ -341,11 +353,14 @@ On our machine both clean windows stayed quiet, all four harmful windows alarmed
 Scores are similarities, sorted high to low, at least 10 per query. An optional `time` field labels the windows, and other fields are ignored. Parquet or CSV with `query_id` and `scores` columns work too. If your vector store returns distances, add `--distances`.
 
 ```bash
-silent-rag-monitor fit   --log last_week.jsonl --out baseline.json    # from a period you trust
-silent-rag-monitor check --log today.jsonl --baseline baseline.json   # exits 1 if anything alarms
+silent-rag-monitor fit    --log last_week.jsonl --out baseline.json        # from a period you trust
+silent-rag-monitor burnin --log first_hours.jsonl --baseline baseline.json # optional, see below
+silent-rag-monitor check  --log today.jsonl --baseline baseline.json       # exits 1 if anything alarms
 ```
 
-`fit` uses half the baseline as the reference and the other half to set each alarm threshold, so that 5% of clean windows of 100 queries alarm. Give it at least 1,000 queries. `check` cuts the new log into consecutive windows of 100 and reports which checks alarm, how far the mean top-1 score moved, and what the benchmark saw behind that pattern. `--json` gives the same as JSON, and the exit code (0 quiet, 1 alarm, 2 bad input) lets you run it from cron or CI.
+`fit` uses half the baseline as the reference and the other half to set each alarm threshold, so that 5% of clean windows of 100 queries alarm. Give it at least 1,000 queries. `check` cuts the new log into consecutive windows of 100 and reports which checks alarm, how far the mean top-1 score moved, and what the benchmark saw behind that pattern. `--json` gives the same as JSON, `--html report.html` also writes a self-contained report with a chart per check ([example](https://srikarmk.github.io/Silent-RAG-Failures/docs/example-report.html)), and the exit code (0 quiet, 1 alarm, 2 bad input) lets you run it from cron or CI.
+
+`burnin` re-centres the thresholds on the first 10 windows of live traffic: each threshold becomes the median of the check on those windows plus the distance from the median to the threshold `fit` found. On NFCorpus this cut the worst deployment's false alarms from 13–80% to 10–23% across the score checks (#110, after the freeze, NFCorpus only). The burn-in has to be clean, since a failure already under way would raise the level and hide itself, so run it right after a deploy you have checked. It warns if a burn-in window already alarms.
 
 The default checks are `qpp_max`, `ks_top1` and `psi_mean10`. `qpp_max` caught partial model upgrades best (AUROC 0.91 to 0.97 on six held-out sets) but only sees scores falling. The other two caught every harmful window of missing normalization, which raises scores. `--checks` picks others, and `silent-rag-monitor checks` lists them.
 
@@ -354,20 +369,14 @@ An alarm means the scores look different from your baseline, not that answers go
 From Python:
 
 ```python
-from silent_rag.monitor import Monitor, make_log
+from silent_rag import Monitor
 
-monitor = Monitor.fit(make_log(baseline_scores))   # array of shape (n_queries, 10)
-for window in monitor.check(make_log(today_scores)):
+monitor = Monitor.fit(baseline_scores)       # per-query top-10 score lists, or an (n, 10) array
+monitor.burn_in(first_clean_scores)          # optional
+for window in monitor.check(today_scores):
     print(window.alarm, window.reading())
+window = monitor.check_window(last_100)      # one window at a time, from a service
 ```
-
-**Install.** The monitor only needs numpy, pandas, SciPy and pyarrow, so a plain install is small:
-
-```bash
-pip install "silent-rag @ git+https://github.com/Srikarmk/Silent-RAG-Failures.git"
-```
-
-`demo` uses the benchmark's pipeline, so it needs the `bench` extra (PyTorch, sentence-transformers, FAISS and the datasets library): `pip install "silent-rag[bench] @ git+https://github.com/Srikarmk/Silent-RAG-Failures.git"`.
 
 ## Repository
 

@@ -116,5 +116,6 @@ def demo(out: Path) -> int:
         print(f"| {i} | {label} | {drop:+.3f} | {'ALARM' if r.alarm else '-'} |")
     print(f"\nSame thing on your own logs:\n"
           f"  silent-rag-monitor fit --log {out}/baseline.jsonl --out {out}/baseline.json\n"
-          f"  silent-rag-monitor check --log {out}/today.jsonl --baseline {out}/baseline.json")
+          f"  silent-rag-monitor check --log {out}/today.jsonl --baseline {out}/baseline.json --html report.html\n"
+          f"Docs: https://srikarmk.github.io/Silent-RAG-Failures/docs/")
     return 0
