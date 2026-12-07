@@ -5,7 +5,7 @@
 # One task (the test stage): pass the config and seed; the array index is then ignored:
 #   sbatch --array=0 --time=3:00:00 experiments/cluster/run_array.sbatch experiments/cluster/configs/nfc_mqa_l6.yaml 10
 # Configs under configs/cluster_ext/ (SciFact/FiQA) run with --final, so the checkout must be
-# the committed, tagged final-v2 commit (run.check_frozen).
+# the committed, tagged final-v4 commit (run.check_frozen).
 #SBATCH --job-name=srag-bench
 #SBATCH --partition=short
 #SBATCH --nodes=1

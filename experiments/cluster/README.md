@@ -120,7 +120,7 @@ SciFact and FiQA were the held-out sets, evaluated once in final-v1. These runs 
 extension: other baseline models on the same sets. They are exploratory and never used for
 tuning: no threshold, weight, severity or setting in this repo may be chosen from them.
 
-- They run through `--final` from an annotated tag, `final-v2` ("Extension after final-v1:
+- They run through `--final` from an annotated tag, `final-v4` ("Extension after final-v1:
   other baseline models on SciFact/FiQA; exploratory, not used for tuning.").
 - Their configs live in `configs/cluster_ext/`, because `--final` only accepts configs under
   `configs/`. The NFCorpus configs live in `experiments/cluster/configs/`.
@@ -131,7 +131,7 @@ tuning: no threshold, weight, severity or setting in this repo may be chosen fro
 
 ## Run order
 
-1. Commit the configs and scripts. Tag that commit `final-v2` (annotated) and push the tag.
+1. Commit the configs and scripts. Tag that commit `final-v4` (annotated) and push the tag.
    The cluster checkout stays on that commit for the whole batch.
 2. Login node (has internet): `predownload.py` fetches the models and datasets, then checks
    every config offline.
@@ -175,16 +175,16 @@ Run every block from the clone's root.
 ### 0. Tag (laptop, once the branch is committed)
 
 ```bash
-git tag -a final-v2 -m "Extension after final-v1: other baseline models on SciFact/FiQA; exploratory, not used for tuning."
-git push origin final-v2
+git tag -a final-v4 -m "Extension after final-v1: other baseline models on SciFact/FiQA; exploratory, not used for tuning."
+git push origin final-v4
 ```
 
 ### 1. Clone at the tag (Explorer login node)
 
 ```bash
-git clone --branch final-v2 https://github.com/Srikarmk/Silent-RAG-Failures.git ~/Silent-RAG-Failures
+git clone --branch final-v4 https://github.com/Srikarmk/Silent-RAG-Failures.git ~/Silent-RAG-Failures
 cd ~/Silent-RAG-Failures
-git describe --tags --exact-match    # must print final-v2
+git describe --tags --exact-match    # must print final-v4
 mkdir -p logs
 ```
 
@@ -252,7 +252,7 @@ The test passes if all of these hold:
 - the job is COMPLETED, with no "Permission denied" in the log. The cache was read-only, so a
   missed entry would have failed the task.
 - 22,400 rows, 1,400 windows, 16 detectors, seed 10, one run_id.
-- the log shows the final-v2 commit and the host.
+- the log shows the final-v4 commit and the host.
 - elapsed time is near the estimate (1.1 h; 0.5–2 h is fine), and re_embed's median cost_s is
   near 2.6 s. If either is far off, rescale the hours in the table, and `--time` if needed,
   before the full run.

@@ -1,6 +1,6 @@
 # Extension after final-v1; exploratory, not used for tuning.
 # Cross-model benchmark, scifact_gte_s (experiments/cluster/README.md). Runs with --final
-# from tag final-v2, one part per seed (experiments/cluster/run_array.sbatch).
+# from tag final-v4, one part per seed (experiments/cluster/run_array.sbatch).
 # Question: the mean-pooled, same-size counterpart of scifact_bge_s. It lets the pooling
 # comparison be made within SciFact itself, rather than against final-v1's mqa-L6 (a different
 # run, machine and set of seeds). Does nfc_gte_s's result survive sparse qrels?

@@ -1,6 +1,6 @@
 # Extension after final-v1; exploratory, not used for tuning.
 # Cross-model benchmark, fiqa_mqa_mpnet (experiments/cluster/README.md). Runs with --final
-# from tag final-v2, one part per seed (experiments/cluster/run_array.sbatch).
+# from tag final-v4, one part per seed (experiments/cluster/run_array.sbatch).
 # Question: does nfc_mqa_mpnet's result (damage and detectability at 768-d) survive another
 # domain, a corpus 16x larger with short documents, and sparse qrels?
 datasets: [fiqa]

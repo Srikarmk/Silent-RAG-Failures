@@ -1,6 +1,6 @@
 # Extension after final-v1; exploratory, not used for tuning.
 # Cross-model benchmark, scifact_mqa_mpnet (experiments/cluster/README.md). Runs with --final
-# from tag final-v2, one part per seed (experiments/cluster/run_array.sbatch).
+# from tag final-v4, one part per seed (experiments/cluster/run_array.sbatch).
 # Question: does nfc_mqa_mpnet's size result (768-d baseline, F1 against 768-d replacements)
 # survive sparse qrels, about one relevant document per claim?
 datasets: [scifact]

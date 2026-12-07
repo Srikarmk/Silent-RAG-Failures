@@ -1,6 +1,6 @@
 # Extension after final-v1; exploratory, not used for tuning.
 # Cross-model benchmark, fiqa_all_l6 (experiments/cluster/README.md). Runs with --final
-# from tag final-v2, one part per seed (experiments/cluster/run_array.sbatch).
+# from tag final-v4, one part per seed (experiments/cluster/run_array.sbatch).
 # Question: does nfc_all_l6's result (training data at fixed architecture) survive another
 # domain (finance forum posts), a corpus 16x larger with short documents, and sparse qrels?
 datasets: [fiqa]

@@ -1,6 +1,6 @@
 # Extension after final-v1; exploratory, not used for tuning.
 # Cross-model benchmark, fiqa_bge_s (experiments/cluster/README.md). Runs with --final
-# from tag final-v2, one part per seed (experiments/cluster/run_array.sbatch).
+# from tag final-v4, one part per seed (experiments/cluster/run_array.sbatch).
 # Question: does nfc_bge_s's result (F5_index_no_normalize under CLS pooling) survive another
 # domain, a corpus 16x larger with short documents, and sparse qrels? Short documents matter
 # most here, since F5's damage comes from vector length. No F5_query_cls_pooling (CLS for
